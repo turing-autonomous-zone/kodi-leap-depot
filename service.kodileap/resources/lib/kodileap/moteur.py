@@ -1,0 +1,247 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Application de config.json : logique pure, sans aucun import de Kodi.
+
+Python 3.8 minimum (Python embarqué de Kodi). Toute interaction avec Kodi passe par un objet `api`
+(voir `Api`) ; les tests en fournissent une fausse, le service une vraie (`kodi_api.ApiKodi`).
+
+Principes :
+- une configuration porte un numéro `version` ; elle n'est appliquée que si ce numéro dépasse
+  celui déjà appliqué (mémorisé dans le dossier de données de l'extension) ;
+- chaque étape est indépendante et idempotente (lire, comparer, écrire seulement si différent) ;
+- une étape qui échoue (réseau absent, par exemple) est retentée seule au démarrage suivant :
+  les réglages réussis ne sont pas réécrits, donc un changement fait ensuite à la main est respecté.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+PRIS_EN_COMPTE = ("version", "extensions", "reglages", "accueil")
+
+
+class ConfigInvalide(ValueError):
+    """config.json mal formé."""
+
+
+class ErreurApi(Exception):
+    """Kodi a refusé ou n'a pas pu exécuter une opération."""
+
+
+class Api:
+    """Ce que le moteur attend de Kodi : `kodi_api.ApiKodi` l'implémente, les tests aussi (faux)."""
+
+    def reglage_lire(self, identifiant):
+        raise NotImplementedError
+
+    def reglage_ecrire(self, identifiant, valeur):
+        raise NotImplementedError
+
+    def extension_etat(self, identifiant):
+        """'absente', 'desactivee' ou 'activee'."""
+        raise NotImplementedError
+
+    def extension_activer(self, identifiant):
+        raise NotImplementedError
+
+    def skin_courant(self):
+        raise NotImplementedError
+
+    def skin_lire(self, nom):
+        raise NotImplementedError
+
+    def skin_ecrire(self, nom, valeur):
+        """Positionne (True) ou retire (False) un réglage booléen de l'habillage ; vérifie."""
+        raise NotImplementedError
+
+
+# --- Configuration --------------------------------------------------------------------------------
+
+
+def _liste_de_textes(valeur, nom):
+    if not isinstance(valeur, list) or not all(isinstance(v, str) and v for v in valeur):
+        raise ConfigInvalide("%s : liste de textes non vides attendue" % nom)
+    return list(valeur)
+
+
+def valider(config):
+    """Contrôle la forme de la configuration et la renvoie normalisée (clés inconnues refusées)."""
+    if not isinstance(config, dict):
+        raise ConfigInvalide("la configuration doit être un objet JSON")
+    inconnues = sorted(set(config) - set(PRIS_EN_COMPTE))
+    if inconnues:
+        raise ConfigInvalide("clés inconnues : %s" % ", ".join(inconnues))
+    version = config.get("version")
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise ConfigInvalide("version : entier >= 1 attendu")
+    extensions = _liste_de_textes(config.get("extensions", []), "extensions")
+    reglages = config.get("reglages", {})
+    if not isinstance(reglages, dict):
+        raise ConfigInvalide("reglages : objet attendu")
+    for cle, valeur in reglages.items():
+        if not isinstance(cle, str) or "." not in cle:
+            raise ConfigInvalide("reglages : identifiant invalide %r" % (cle,))
+        if not isinstance(valeur, (bool, int, str, list)):
+            raise ConfigInvalide("reglages.%s : booléen, entier, texte ou liste attendu" % cle)
+    accueil = config.get("accueil", {})
+    if not isinstance(accueil, dict):
+        raise ConfigInvalide("accueil : objet attendu")
+    sortie_accueil = {}
+    if accueil:
+        inconnues = sorted(set(accueil) - {"skin", "masquer", "afficher", "options"})
+        if inconnues:
+            raise ConfigInvalide("accueil : clés inconnues : %s" % ", ".join(inconnues))
+        skin = accueil.get("skin", "skin.estuary")
+        if not isinstance(skin, str) or not skin:
+            raise ConfigInvalide("accueil.skin : texte attendu")
+        masquer = _liste_de_textes(accueil.get("masquer", []), "accueil.masquer")
+        afficher = _liste_de_textes(accueil.get("afficher", []), "accueil.afficher")
+        options = accueil.get("options", {})
+        if not isinstance(options, dict) or not all(isinstance(v, bool) for v in options.values()):
+            raise ConfigInvalide("accueil.options : objet {nom: booléen} attendu")
+        commun = set(masquer) & set(afficher)
+        if commun:
+            raise ConfigInvalide(
+                "accueil : à la fois masqué et affiché : %s" % ", ".join(sorted(commun))
+            )
+        sortie_accueil = {
+            "skin": skin,
+            "masquer": masquer,
+            "afficher": afficher,
+            "options": options,
+        }
+    return {
+        "version": version,
+        "extensions": extensions,
+        "reglages": dict(reglages),
+        "accueil": sortie_accueil,
+    }
+
+
+def charger_config(chemin):
+    try:
+        brut = json.loads(Path(chemin).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as erreur:
+        raise ConfigInvalide("config.json illisible : %s" % erreur.__class__.__name__) from None
+    return valider(brut)
+
+
+# --- État appliqué --------------------------------------------------------------------------------
+
+
+def lire_etat(chemin):
+    """{'version': int, 'restant': [ids]} ; un fichier absent ou abîmé vaut « rien d'appliqué »."""
+    try:
+        brut = json.loads(Path(chemin).read_text(encoding="utf-8"))
+        version = int(brut["version"])
+        restant = [str(i) for i in brut.get("restant", [])]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"version": 0, "restant": []}
+    return {"version": version, "restant": restant}
+
+
+def ecrire_etat(chemin, version, restant):
+    chemin = Path(chemin)
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    temporaire = chemin.with_name(chemin.name + ".tmp")
+    temporaire.write_text(json.dumps({"version": version, "restant": restant}), encoding="utf-8")
+    temporaire.replace(chemin)
+
+
+# --- Plan et exécution ----------------------------------------------------------------------------
+
+
+def plan(config):
+    """Étapes dans l'ordre : extensions (la langue d'abord), réglages, habillage."""
+    etapes = []
+    for ext in config["extensions"]:
+        etapes.append(("extension:" + ext, "extension", ext, None))
+    for cle, valeur in config["reglages"].items():
+        etapes.append(("reglage:" + cle, "reglage", cle, valeur))
+    accueil = config["accueil"]
+    if accueil:
+        for nom in accueil["masquer"]:
+            etapes.append(("skin:" + nom, "skin", nom, True))
+        for nom in accueil["afficher"]:
+            etapes.append(("skin:" + nom, "skin", nom, False))
+        for nom, valeur in accueil["options"].items():
+            etapes.append(("skin:" + nom, "skin", nom, valeur))
+    return etapes
+
+
+def _etape_extension(api, identifiant):
+    # Les extensions sont des dépendances de service.kodileap (addon.xml) : Kodi les installe
+    # avec lui. Le service ne lance jamais InstallAddon : Kodi 21 pose alors une question à l'écran
+    # (« Extension requise », constaté), inacceptable à chaque démarrage. Extension absente :
+    # étape en échec, retentée au démarrage suivant.
+    etat = api.extension_etat(identifiant)
+    if etat == "absente":
+        raise ErreurApi(
+            "extension %s absente (dépendance de service.kodileap non installée)" % identifiant
+        )
+    if etat == "desactivee":
+        api.extension_activer(identifiant)
+        etat = api.extension_etat(identifiant)
+    if etat != "activee":
+        raise ErreurApi("extension %s non activée (état : %s)" % (identifiant, etat))
+
+
+def _etape_reglage(api, identifiant, valeur):
+    if api.reglage_lire(identifiant) != valeur:
+        api.reglage_ecrire(identifiant, valeur)
+
+
+def _etape_skin(api, config, nom, valeur):
+    skin = config["accueil"]["skin"]
+    courant = api.skin_courant()
+    if courant != skin:
+        # Un autre habillage est actif : ses réglages ne sont pas ceux d'Estuary, on n'y touche pas.
+        return "habillage %s actif au lieu de %s : ignoré" % (courant, skin)
+    if api.skin_lire(nom) != valeur:
+        api.skin_ecrire(nom, valeur)
+    return None
+
+
+def executer(etape, api, config):
+    """Exécute une étape ; renvoie (ok, message). Une étape en échec n'arrête pas les suivantes."""
+    identifiant, genre, nom, valeur = etape
+    try:
+        if genre == "extension":
+            _etape_extension(api, nom)
+        elif genre == "reglage":
+            _etape_reglage(api, nom, valeur)
+        else:
+            note = _etape_skin(api, config, nom, valeur)
+            if note:
+                return True, note
+    except ErreurApi as erreur:
+        return False, str(erreur)
+    except Exception as erreur:  # une étape ne doit jamais faire tomber le service
+        return False, "%s : %s" % (erreur.__class__.__name__, erreur)
+    return True, ""
+
+
+def appliquer(config, api, chemin_etat, journal=None):
+    """Applique ce qui reste à faire ; renvoie {'appliquee': bool, 'echecs': [...], 'version': n}.
+
+    `journal(texte)` reçoit une ligne par étape en échec ou ignorée.
+    """
+    journal = journal or (lambda texte: None)
+    etat = lire_etat(chemin_etat)
+    etapes = plan(config)
+    if config["version"] > etat["version"]:
+        a_faire = etapes
+    elif config["version"] == etat["version"] and etat["restant"]:
+        a_faire = [e for e in etapes if e[0] in set(etat["restant"])]
+    else:
+        return {"appliquee": False, "echecs": [], "version": etat["version"]}
+    echecs = []
+    for etape in a_faire:
+        ok, message = executer(etape, api, config)
+        if not ok:
+            echecs.append(etape[0])
+            journal("échec %s : %s" % (etape[0], message))
+        elif message:
+            journal("%s : %s" % (etape[0], message))
+    ecrire_etat(chemin_etat, config["version"], echecs)
+    return {"appliquee": True, "echecs": echecs, "version": config["version"]}

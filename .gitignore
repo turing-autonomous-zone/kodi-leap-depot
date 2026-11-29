@@ -1,0 +1,12 @@
+# Sortie de la construction (publiée par l'Action, jamais commitée)
+site/
+*.zip
+# Python
+__pycache__/
+*.py[co]
+.pytest_cache/
+.ruff_cache/
+.venv/
+# Jamais de secrets
+.env
+.env.*

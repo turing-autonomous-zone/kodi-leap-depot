@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "extensions": [
+    "resource.language.fr_fr",
+    "script.trakt"
+  ],
+  "reglages": {
+    "locale.language": "resource.language.fr_fr",
+    "locale.country": "France",
+    "locale.audiolanguage": "French",
+    "locale.subtitlelanguage": "French",
+    "filecache.buffermode": 4,
+    "filecache.memorysize": 96,
+    "filecache.readfactor": 400,
+    "filecache.chunksize": 131072,
+    "myvideos.extractthumb": false,
+    "myvideos.extractchapterthumbs": false,
+    "pictures.generatethumbs": false,
+    "lookandfeel.enablerssfeeds": false
+  },
+  "accueil": {
+    "skin": "skin.estuary",
+    "masquer": [
+      "HomeMenuNoMusicButton",
+      "HomeMenuNoMusicVideoButton",
+      "HomeMenuNoTVButton",
+      "HomeMenuNoRadioButton",
+      "HomeMenuNoGamesButton",
+      "HomeMenuNoPicturesButton",
+      "HomeMenuNoVideosButton",
+      "HomeMenuNoWeatherButton"
+    ],
+    "afficher": [
+      "HomeMenuNoMovieButton",
+      "HomeMenuNoTVShowButton",
+      "HomeMenuNoFavButton",
+      "HomeMenuNoProgramsButton"
+    ],
+    "options": {
+      "home_no_categories_widget": true
+    }
+  }
+}
