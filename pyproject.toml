@@ -1,0 +1,17 @@
+[project]
+name = "kodi-leap-depot"
+version = "0.1.0"
+description = "Dépôt d'extensions Kodi : repository.kodileap et service.kodileap"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 100
+# Le code des extensions tourne dans le Python embarqué de Kodi : syntaxe compatible 3.8 (voir tests).
+target-version = "py38"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["service.kodileap/resources/lib", "scripts"]

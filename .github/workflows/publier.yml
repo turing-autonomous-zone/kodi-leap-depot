@@ -1,0 +1,55 @@
+name: Publier
+
+# Publication sur GitHub Pages : uniquement à la fusion sur main, jamais sur une PR.
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+# Aucun droit par défaut ; chaque job déclare les siens.
+permissions: {}
+
+jobs:
+  construire:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - run: uv python install 3.12
+      - run: uv run --no-project --python 3.12 --with pytest==9.2.0 pytest -q
+      - name: Construire le dépôt (refuse un recul de version ou un contenu modifié sans nouvelle version)
+        run: >-
+          uv run --no-project --python 3.12 python scripts/construire_depot.py
+          --sortie site
+          --publie https://turing-autonomous-zone.github.io/kodi-leap-depot/manifeste.json
+      - name: Aucun secret dans la sortie (zips décompressés compris)
+        run: |
+          set -Eeuo pipefail
+          mkdir "$RUNNER_TEMP/zips"
+          for z in site/*/*.zip; do unzip -q "$z" -d "$RUNNER_TEMP/zips/$(basename "$z" .zip)"; done
+          find site "$RUNNER_TEMP/zips" -type f -print0 \
+            | xargs -0 uv run --no-project --python 3.12 python scripts/secrets_check.py scan
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
+        with:
+          path: site
+
+  deployer:
+    needs: construire
+    runs-on: ubuntu-latest
+    # Seul job qui reçoit pages: write et id-token: write.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploiement.outputs.page_url }}
+    steps:
+      - id: deploiement
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

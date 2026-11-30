@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# Une exécution par commit, les dépassées sont annulées ; les PR en brouillon n'exécutent rien.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # Dépôt PUBLIC : toujours un runner hébergé par GitHub, jamais auto-hébergé.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - run: uv python install 3.12
+      - run: uvx ruff@0.17.6 check .
+      - run: uvx ruff@0.17.6 format --check .
+      - run: uv run --no-project --python 3.12 python scripts/secrets_check.py scan
+      - run: uv run --no-project --python 3.12 --with pytest==9.2.0 pytest -q
+      # Construit le dépôt à blanc et refuse une extension qui recule ou change sans changer de version
+      # (contrôle contre ce qui est déjà publié ; ignoré tant que rien n'est publié).
+      - run: >-
+          uv run --no-project --python 3.12 python scripts/construire_depot.py
+          --sortie "$RUNNER_TEMP/site"
+          --publie https://turing-autonomous-zone.github.io/kodi-leap-depot/manifeste.json
