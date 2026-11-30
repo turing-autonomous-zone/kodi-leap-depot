@@ -1,7 +1,7 @@
 # kodi-leap-depot — instructions pour les agents de T.A.Z.
 
 Dépôt **public** d'extensions Kodi 21 « Omega » : `repository.kodileap` (pointe vers les pages publiées) et
-`service.kodileap` (applique `service.kodileap/resources/config.json` au démarrage, puis ne fait plus rien).
+`service.kodileap` (applique `service.kodileap/resources/config.json` au démarrage, puis règle les sous-titres au lancement de chaque lecture).
 Publié par GitHub Pages à la fusion sur `main`. Mode d'emploi : `README.md`.
 
 - La charte, l'équipe et les conventions sont celles de T.A.Z. : branches `<agent>/<sujet>`, une PR par ticket,

@@ -95,6 +95,13 @@ class FauxXbmc:
         self.skin_bools = set()
         self.builtins = []
         self.ignorer_skin = False
+        # Lecteur : une vidéo en cours, audio anglais, une piste de sous-titres française.
+        self.joueurs = [{"playerid": 1, "type": "video"}]
+        self.audio = {"index": 0, "language": "eng"}
+        self.sous_titres = [{"index": 0, "language": "fre", "name": ""}]
+        self.sous_titre_actif = False
+        self.sous_titre_courant = {"index": 0, "language": "fre"}
+        self.appels_lecteur = []
 
     def executeJSONRPC(self, requete):  # noqa: N802 (nom imposé par Kodi)
         appel = json.loads(requete)
@@ -112,6 +119,25 @@ class FauxXbmc:
             return json.dumps(
                 {"result": True}
             )  # comme Kodi 21 : True même si la valeur est ignorée
+        if methode == "Player.GetActivePlayers":
+            return json.dumps({"result": self.joueurs})
+        if methode == "Player.GetProperties":
+            return json.dumps(
+                {
+                    "result": {
+                        "currentaudiostream": self.audio,
+                        "subtitles": self.sous_titres,
+                        "currentsubtitle": self.sous_titre_courant,
+                        "subtitleenabled": self.sous_titre_actif,
+                    }
+                }
+            )
+        if methode == "Player.SetSubtitle":
+            self.appels_lecteur.append(p)
+            self.sous_titre_actif = p["subtitle"] != "off"
+            if isinstance(p["subtitle"], int):
+                self.sous_titre_courant = self.sous_titres[p["subtitle"]]
+            return json.dumps({"result": "OK"})
         if methode == "Addons.SetAddonEnabled":
             self.addons[p["addonid"]] = p["enabled"]
             return json.dumps({"result": "OK"})

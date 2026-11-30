@@ -50,7 +50,7 @@ def test_chaque_extension_a_son_zip_au_chemin_attendu_par_kodi(site):
 
 
 def test_le_zip_du_service_contient_ce_que_kodi_charge(site):
-    with zipfile.ZipFile(site / "service.kodileap" / "service.kodileap-1.0.0.zip") as zf:
+    with zipfile.ZipFile(site / "service.kodileap" / "service.kodileap-1.1.0.zip") as zf:
         noms = set(zf.namelist())
     assert {
         "service.kodileap/service.py",

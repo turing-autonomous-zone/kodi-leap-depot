@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Service Kodi : applique config.json au démarrage si sa version dépasse celle déjà appliquée.
+"""Service Kodi : applique config.json au démarrage si sa version dépasse celle déjà appliquée,
+puis règle les sous-titres au démarrage de chaque lecture vidéo.
 
-Rien ne tourne ensuite : le service rend la main dès l'application terminée (aucun réveil).
+Aucun réveil périodique : le service dort sur `waitForAbort` ; seul `onAVStarted` le réveille.
 """
 
 import sys
@@ -24,9 +25,29 @@ def journal(texte, niveau=xbmc.LOGINFO):
     xbmc.log("[%s] %s" % (NOM, texte), niveau)
 
 
-def main():
+class EcouteurLecture(xbmc.Player):
+    """Sous-titres : français seulement si l'audio ne l'est pas. Réagit au démarrage d'une
+    lecture, jamais pendant (le choix fait ensuite par l'utilisateur est respecté)."""
+
+    def __init__(self, api):
+        xbmc.Player.__init__(self)
+        self.api = api
+
+    def onAVStarted(self):  # noqa: N802 (nom imposé par Kodi)
+        try:
+            resultat = self.api.regler_sous_titres()
+        except Exception as erreur:  # un défaut ici ne doit jamais gêner la lecture
+            journal("sous-titres : %s : %s" % (erreur.__class__.__name__, erreur), xbmc.LOGWARNING)
+            return
+        if resultat:
+            journal(
+                "sous-titres %s (audio %s)"
+                % (resultat, "français" if resultat == "coupes" else "autre")
+            )
+
+
+def appliquer_configuration(api, moniteur):
     addon = xbmcaddon.Addon()
-    moniteur = xbmc.Monitor()
     dossier = Path(xbmcvfs.translatePath(addon.getAddonInfo("path")))
     profil = Path(xbmcvfs.translatePath(addon.getAddonInfo("profile")))
     try:
@@ -36,7 +57,6 @@ def main():
         return
     if moniteur.waitForAbort(DELAI_DEMARRAGE):
         return
-    api = kodi_api.ApiKodi(xbmc, moniteur)
     resultat = moteur.appliquer(
         config, api, profil / "applique.json", lambda texte: journal(texte, xbmc.LOGWARNING)
     )
@@ -58,6 +78,16 @@ def main():
         5000,
         False,
     )
+
+
+def main():
+    moniteur = xbmc.Monitor()
+    api = kodi_api.ApiKodi(xbmc, moniteur)
+    ecouteur = EcouteurLecture(api)  # actif avant la configuration : elle peut durer
+    appliquer_configuration(api, moniteur)
+    while not moniteur.waitForAbort(3600):
+        pass
+    del ecouteur
 
 
 main()

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from .moteur import Api, ErreurApi
+from .moteur import Api, ErreurApi, decider_sous_titres
 
 
 class ApiKodi(Api):
@@ -53,6 +53,48 @@ class ApiKodi(Api):
 
     def extension_activer(self, identifiant):
         self.appel("Addons.SetAddonEnabled", {"addonid": identifiant, "enabled": True})
+
+    # --- Sous-titres ------------------------------------------------------------------------------
+
+    def regler_sous_titres(self):
+        """À appeler au démarrage d'une lecture vidéo : applique `decider_sous_titres`.
+
+        Renvoie 'coupes', 'actives' ou None (rien fait). Ne touche à rien hors vidéo.
+        """
+        joueurs = [j for j in self.appel("Player.GetActivePlayers") if j.get("type") == "video"]
+        if not joueurs:
+            return None
+        identifiant = joueurs[0]["playerid"]
+        etat = self.appel(
+            "Player.GetProperties",
+            {
+                "playerid": identifiant,
+                "properties": [
+                    "currentaudiostream",
+                    "subtitles",
+                    "currentsubtitle",
+                    "subtitleenabled",
+                ],
+            },
+        )
+        decision = decider_sous_titres(
+            (etat.get("currentaudiostream") or {}).get("language"), etat.get("subtitles") or []
+        )
+        if decision is None:
+            return None
+        action, index = decision
+        if action == "couper":
+            if not etat.get("subtitleenabled"):
+                return None
+            self.appel("Player.SetSubtitle", {"playerid": identifiant, "subtitle": "off"})
+            return "coupes"
+        courante = (etat.get("currentsubtitle") or {}).get("index")
+        if etat.get("subtitleenabled") and courante == index:
+            return None
+        self.appel(
+            "Player.SetSubtitle", {"playerid": identifiant, "subtitle": index, "enable": True}
+        )
+        return "actives"
 
     # --- Habillage --------------------------------------------------------------------------------
 

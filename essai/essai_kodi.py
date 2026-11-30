@@ -32,6 +32,7 @@ from xml.etree import ElementTree
 DEPOT = Path(os.environ.get("DEPOT", "/depot"))
 TIERS = Path(os.environ.get("TIERS", "/tiers"))
 SORTIE = Path(os.environ.get("SORTIE", "/out"))
+MEDIAS = Path(os.environ.get("MEDIAS", "/medias"))
 HOME = Path.home()
 KODI = HOME / ".kodi"
 URL = "http://127.0.0.1:8099/"
@@ -188,6 +189,72 @@ def releve(config: dict) -> None:
     )
 
 
+def lire_sous_titres(fichier: str, attente: int = 9) -> dict | None:
+    """Joue `fichier` et relève l'état des sous-titres (JSON-RPC) ; arrête la lecture."""
+    rpc("Player.Open", {"item": {"file": str(MEDIAS / fichier)}})
+    time.sleep(attente)
+    joueurs = rpc("Player.GetActivePlayers")["result"]
+    verifier(bool(joueurs), f"{fichier} : lecture en cours")
+    if not joueurs:
+        return None
+    proprietes = ["subtitleenabled", "currentsubtitle", "currentaudiostream"]
+    etat = rpc(
+        "Player.GetProperties", {"playerid": joueurs[0]["playerid"], "properties": proprietes}
+    )
+    etat = etat["result"]
+    print(
+        f"  {fichier} : audio={etat['currentaudiostream'].get('language')}"
+        f" subtitleenabled={etat['subtitleenabled']}"
+        f" currentsubtitle={etat['currentsubtitle'].get('language')}"
+    )
+    etat["joueur"] = joueurs[0]["playerid"]
+    return etat
+
+
+def arreter_lecture(etat: dict | None) -> None:
+    if etat:
+        rpc("Player.Stop", {"playerid": etat["joueur"]})
+        time.sleep(3)
+
+
+def essayer_sous_titres() -> None:
+    """Règle des sous-titres en vraies lectures (vidéos de fabriquer_medias.sh, facultatif)."""
+    if not MEDIAS.is_dir():
+        print("  (pas de /medias : essai des sous-titres ignoré)")
+        return
+    cas = [
+        ("vo.mkv", "VO : sous-titres français affichés", True, "fre"),
+        ("fr.mkv", "audio français : sous-titres coupés", False, None),
+        ("vo_en.mkv", "VO sans piste française : pas de sous-titre français", False, None),
+        ("vo_ext.mkv", "VO, sous-titres français externes : affichés", True, "fre"),
+    ]
+    for fichier, texte, actif, langue in cas:
+        etat = lire_sous_titres(fichier)
+        if etat:
+            verifier(etat["subtitleenabled"] is actif, f"{fichier} : {texte}")
+            if langue:
+                verifier(
+                    etat["currentsubtitle"].get("language") == langue, f"{fichier} : piste {langue}"
+                )
+            if fichier == "vo_ext.mkv":  # seuls les sous-titres externes se dessinent dans le banc
+                rpc("Player.Seek", {"playerid": etat["joueur"], "value": {"seconds": 5}})
+                rpc("Player.PlayPause", {"playerid": etat["joueur"]})
+                capture("08-soustitres-vo.png", 3)
+        arreter_lecture(etat)
+    # Preuve que le service agit : avec « aucun » comme langue de sous-titres, Kodi seul n'en
+    # affiche pas en VO (constaté) ; le service doit quand même afficher la piste française.
+    rpc("Settings.SetSettingValue", {"setting": "locale.subtitlelanguage", "value": "none"})
+    etat = lire_sous_titres("vo.mkv")
+    if etat:
+        verifier(
+            etat["subtitleenabled"] is True,
+            "langue « aucun » : le service affiche la piste française",
+        )
+        verifier(etat["currentsubtitle"].get("language") == "fre", "langue « aucun » : piste fre")
+    arreter_lecture(etat)
+    rpc("Settings.SetSettingValue", {"setting": "locale.subtitlelanguage", "value": "French"})
+
+
 def main() -> int:
     SORTIE.mkdir(parents=True, exist_ok=True)
     travail = Path(tempfile.mkdtemp())
@@ -279,6 +346,10 @@ def main() -> int:
     time.sleep(2)
     builtin("ActivateWindow(addonbrowser,addons://user/xbmc.addon.executable,return)")
     capture("06-extensions-programmes.png")
+
+    etape("Sous-titres : seulement si l'audio n'est pas en français")
+    builtin("ActivateWindow(home)")
+    essayer_sous_titres()
 
     etape("Redémarrage : rien ne doit être réappliqué")
     arreter_kodi()

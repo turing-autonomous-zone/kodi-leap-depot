@@ -98,3 +98,50 @@ def test_de_bout_en_bout_moteur_et_couche_kodi(tmp_path):
     xbmc.builtins.clear()
     assert appliquer(config, api(xbmc), tmp_path / "applique.json")["appliquee"] is False
     assert xbmc.builtins == []
+
+
+# --- Sous-titres au démarrage d'une lecture -----------------------------------------------------
+
+
+def test_vo_active_les_sous_titres_francais():
+    xbmc = FauxXbmc()
+    assert api(xbmc).regler_sous_titres() == "actives"
+    assert xbmc.appels_lecteur == [{"playerid": 1, "subtitle": 0, "enable": True}]
+    assert xbmc.sous_titre_actif is True
+
+
+def test_audio_francais_coupe_les_sous_titres_que_kodi_avait_actives():
+    xbmc = FauxXbmc()
+    xbmc.audio = {"index": 0, "language": "fre"}
+    xbmc.sous_titre_actif = True
+    assert api(xbmc).regler_sous_titres() == "coupes"
+    assert xbmc.appels_lecteur == [{"playerid": 1, "subtitle": "off"}]
+
+
+def test_audio_francais_sans_sous_titres_actifs_ne_touche_a_rien():
+    xbmc = FauxXbmc()
+    xbmc.audio = {"index": 0, "language": "fra"}
+    assert api(xbmc).regler_sous_titres() is None
+    assert xbmc.appels_lecteur == []
+
+
+def test_deja_en_place_ne_touche_a_rien():
+    xbmc = FauxXbmc()
+    xbmc.sous_titre_actif = True  # piste française déjà choisie par Kodi
+    assert api(xbmc).regler_sous_titres() is None
+    assert xbmc.appels_lecteur == []
+
+
+def test_vo_sans_piste_francaise_ne_touche_a_rien():
+    xbmc = FauxXbmc()
+    xbmc.sous_titres = [{"index": 0, "language": "eng"}]
+    assert api(xbmc).regler_sous_titres() is None
+    assert xbmc.appels_lecteur == []
+
+
+def test_pas_de_lecture_video_ne_touche_a_rien():
+    for joueurs in ([], [{"playerid": 0, "type": "audio"}]):
+        xbmc = FauxXbmc()
+        xbmc.joueurs = joueurs
+        assert api(xbmc).regler_sous_titres() is None
+        assert xbmc.appels_lecteur == []

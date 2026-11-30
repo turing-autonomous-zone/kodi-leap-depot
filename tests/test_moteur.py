@@ -197,3 +197,31 @@ def test_charger_config_signale_un_fichier_illisible(tmp_path):
     (tmp_path / "c.json").write_text("{", encoding="utf-8")
     with pytest.raises(ConfigInvalide, match="illisible"):
         moteur.charger_config(tmp_path / "c.json")
+
+
+# --- Sous-titres : « seulement si l'audio n'est pas en français » -------------------------------
+
+FR = {"index": 2, "language": "fre"}
+EN = {"index": 1, "language": "eng"}
+
+
+@pytest.mark.parametrize(
+    "langue", ["fre", "fra", "fr", "FRE", "Fra", "FR", "fr-FR", "fr_CA", " fre "]
+)
+def test_audio_francais_coupe_les_sous_titres(langue):
+    assert moteur.decider_sous_titres(langue, [EN, FR]) == ("couper", None)
+    assert moteur.decider_sous_titres(langue, []) == ("couper", None)
+
+
+@pytest.mark.parametrize("langue", ["eng", "jpn", "und", "", None, "fro", "frisian"])
+def test_audio_etranger_active_la_premiere_piste_francaise(langue):
+    assert moteur.decider_sous_titres(langue, [EN, FR, {"index": 3, "language": "FRA"}]) == (
+        "activer",
+        2,
+    )
+
+
+def test_audio_etranger_sans_sous_titre_francais_ne_fait_rien():
+    assert moteur.decider_sous_titres("eng", [EN]) is None
+    assert moteur.decider_sous_titres("eng", []) is None
+    assert moteur.decider_sous_titres("eng", [{"index": 0}]) is None

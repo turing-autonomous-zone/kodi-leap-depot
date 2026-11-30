@@ -57,7 +57,7 @@ Les identifiants ci-dessous ont été **relevés dans un vrai Kodi 21.2** (`Sett
 | `locale.language` | `resource.language.fr_fr` | interface en français (langue installée comme dépendance) |
 | `locale.country` | `France` | région : formats de date et d'heure. Les choix dépendent de la langue : c'est le 2e réglage appliqué |
 | `locale.audiolanguage` | `French` | langue audio préférée |
-| `locale.subtitlelanguage` | `French` | sous-titres français quand une piste française existe (voir « Sous-titres ») |
+| `locale.subtitlelanguage` | `French` | repli de Kodi pour les sous-titres ; la règle exacte est appliquée par le service (voir « Sous-titres ») |
 | `filecache.buffermode` | `4` | tampon pour les sources réseau seulement |
 | `filecache.memorysize` | `96` (Mo) | tampon vidéo adapté à 2 Go de RAM ; 96 est une des valeurs que le menu propose (100 serait accepté mais s'afficherait vide) |
 | `filecache.readfactor` | `400` (4×) | remplit le tampon 4 fois plus vite que le débit |
@@ -73,23 +73,25 @@ Extensions : `script.trakt` et `resource.language.fr_fr`, déclarées comme **d�
 service : Kodi les installe avec lui, depuis son dépôt officiel, sans autre question. Rien d'autre, rien hors du dépôt
 officiel de Kodi. Aucune source vidéo n'est écrite : aucun chemin réseau dans ce dépôt.
 
-### Sous-titres : ce que Kodi 21 permet vraiment
+### Sous-titres : français seulement si l'audio ne l'est pas
 
-Kodi 21 n'a **pas** de réglage « sous-titres seulement si l'audio n'est pas en français ». Les choix de
-`locale.subtitlelanguage` sont : `none`, `forced_only`, `original`, `default` (langue de l'interface) ou une langue.
-Essayé dans Kodi 21.2 sur des fichiers à pistes audio et sous-titres français/anglais, avec l'audio préféré en français :
+Le service applique la règle lui-même, avec un écouteur `xbmc.Player` (`onAVStarted`) :
 
-| Valeur | Audio anglais, sous-titres FR et EN | Audio français, sous-titres FR et EN |
-| --- | --- | --- |
-| `French` (retenu) | sous-titres français affichés | sous-titres français **affichés aussi** |
-| `forced_only` | aucun sous-titre | aucun sous-titre |
-| `default` | comme `French` (l'interface est en français) | comme `French` |
+1. au **démarrage** d'une lecture vidéo, il lit la langue de la piste audio en cours ;
+2. audio français (`fre`, `fra` ou `fr`, casse indifférente, `fr-FR` accepté) : il **coupe** les sous-titres ;
+3. sinon, s'il existe une piste de sous-titres française, il **sélectionne la première et l'affiche** ;
+4. sinon (VO sans piste française), il ne touche à rien.
 
-On a retenu **`French`**, l'option la plus proche : un film en version originale s'affiche sous-titré sans
-intervention, au prix de sous-titres français également affichés sur une piste audio française quand le fichier en
-contient une (rare : ce sont en général des pistes « forcées » ou pour malentendants). Pour l'autre compromis (jamais
-de sous-titres sans action), mettre `forced_only` dans `config.json`. La règle exacte demanderait un petit
-écouteur de lecture (`xbmc.Player.onAVStarted`, sans boucle) : non fait ici, hors du ticket.
+Il ne réagit qu'au démarrage d'une lecture, jamais pendant : ce que l'utilisateur change ensuite (touche
+sous-titres, autre piste) est respecté jusqu'à la lecture suivante. Aucun réveil périodique : le service dort
+entre deux lectures. La décision est une fonction pure (`moteur.decider_sous_titres`, testée) ; la couche `xbmc`
+est mince (`kodi_api.regler_sous_titres`).
+
+`locale.subtitlelanguage` = `French` reste le **repli** de Kodi (avant l'intervention du service, et si le
+service est désactivé). Mesuré dans Kodi 21.2 avec une sortie audio fonctionnelle : Kodi seul fait déjà
+sensiblement la même chose avec `French`, `original` ou `default` (sous-titres français en VO, rien sur un audio
+français). Le service rend la règle **indépendante de ce réglage** : par exemple avec `none`, Kodi seul n'affiche
+rien en VO, le service affiche quand même la piste française (essai réel, voir `essai/`).
 
 ### Accueil Estuary : ce qu'il permet, ce qui est fait
 
@@ -98,7 +100,7 @@ Favoris, Météo, plus la loupe, l'engrenage et l'arrêt en haut. Chaque entrée
 d'habillage `HomeMenuNo<Nom>Button`, posé par `Skin.SetBool`) ; **aucune ne peut être renommée, réordonnée ni
 ajoutée** (Estuary n'a pas d'éditeur de menu). Les noms sont ceux de Kodi, traduits.
 
-Accueil obtenu (vérifié dans Kodi 21.2, voir `essai/` et les captures du ticket) :
+**Accueil retenu : Estuary tel quel, épuré** (Films, Séries TV, Extensions, Favoris, loupe ; vérifié dans Kodi 21.2, voir `essai/`) :
 
 | Voulu | Obtenu |
 | --- | --- |
@@ -114,8 +116,8 @@ Masqués : Musique, Clips, TV (direct), Radio, Jeux, Images, Vidéos, Météo, a
 **Widgets** : ceux d'Estuary sont fixes par entrée (Films : en cours, ajoutés récemment non vus, non vus,
 aléatoires, genres, sagas ; Séries TV : en cours, épisodes récents non vus, non vus, genres, studios). Ils
 n'apparaissent que si la médiathèque a du contenu. Estuary ne permet **pas** d'en retirer un à un par réglage :
-la seule économie native est la rangée « Catégories » (retirée). Descendre à 2 ou 3 widgets demanderait un habillage
-modifié ou minimal : voir « Suites possibles ».
+la seule économie native est la rangée « Catégories » (retirée). L'accueil Estuary est conservé tel quel ; descendre à
+2 ou 3 widgets demanderait un habillage modifié ou minimal : voir « Suites possibles ».
 
 **Pas d'appel de favoris Android par la config** : le JSON-RPC `Favourites.AddFavourite` accepte le type `androidapp`
 mais, dans Kodi 21.2, enregistre un nom de paquet tronqué (constaté : `org.example.app` devient `pp`). Ce dépôt n'écrit
@@ -152,14 +154,16 @@ donc aucun favori ; la rangée « Applications Android » de l'entrée Extension
 
 Le banc `essai/` construit le dépôt, le sert en local avec la langue française et Trakt, installe
 `repository.kodileap` puis `service.kodileap` depuis ce dépôt comme sur un boîtier, vérifie chaque réglage par
-JSON-RPC, redémarre Kodi (rien ne doit être réappliqué) et prend des captures 1920×1080.
+JSON-RPC, joue trois vidéos pour contrôler la règle des sous-titres, redémarre Kodi (rien ne doit être
+réappliqué) et prend des captures 1920×1080.
 
 ```bash
 docker build -t kodi-leap-essai essai/
 essai/preparer_tiers.sh /chemin/tiers          # une fois, avec réseau : langue et Trakt, jamais commités
+essai/fabriquer_medias.sh /chemin/medias       # facultatif (ffmpeg) : vidéos d'essai pour les sous-titres
 mkdir /chemin/sortie && chmod 777 /chemin/sortie
-docker run --rm -v "$PWD":/depot:ro -v /chemin/tiers:/tiers:ro -v /chemin/sortie:/out kodi-leap-essai \
-    python3 /depot/essai/essai_kodi.py
+docker run --rm -v "$PWD":/depot:ro -v /chemin/tiers:/tiers:ro -v /chemin/medias:/medias:ro \
+    -v /chemin/sortie:/out kodi-leap-essai python3 /depot/essai/essai_kodi.py
 ```
 
 Il écrit aussi `kodi_reglages.json` et `estuary_reglages.json` : à recopier dans `tests/donnees/` quand Kodi change de
@@ -167,7 +171,6 @@ version, pour que les tests contrôlent les identifiants de `config.json` contre
 
 ### Suites possibles
 
-- Écouteur de lecture pour la règle exacte des sous-titres (voir plus haut).
 - Habillage minimal ou modifié pour limiter les widgets à 2 ou 3.
 - Essai sur un vrai boîtier : Applications Android sur l'accueil, intitulés du Play Store, durée réelle d'une mise à
   jour de la configuration.

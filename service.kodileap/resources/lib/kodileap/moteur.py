@@ -55,6 +55,33 @@ class Api:
         raise NotImplementedError
 
 
+# --- Sous-titres ----------------------------------------------------------------------------------
+
+CODES_FRANCAIS = ("fre", "fra", "fr")
+
+
+def est_francais(langue):
+    """Code de langue d'une piste (fre, fra, fr, FR, fr-FR...) : français ?"""
+    code = (langue or "").strip().lower().replace("_", "-").split("-")[0]
+    return code in CODES_FRANCAIS
+
+
+def decider_sous_titres(langue_audio, sous_titres):
+    """Règle « sous-titres seulement si l'audio n'est pas en français » (fonction pure).
+
+    `sous_titres` : liste de pistes {'index': int, 'language': str}. Renvoie :
+    - ('couper', None) si l'audio en cours est français ;
+    - ('activer', index) sinon, s'il existe une piste de sous-titres française (la première) ;
+    - None sinon : on ne touche à rien.
+    """
+    if est_francais(langue_audio):
+        return ("couper", None)
+    for piste in sous_titres:
+        if est_francais(piste.get("language")):
+            return ("activer", piste["index"])
+    return None
+
+
 # --- Configuration --------------------------------------------------------------------------------
 
 
