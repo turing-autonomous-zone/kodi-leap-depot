@@ -15,9 +15,53 @@ Principes :
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
-PRIS_EN_COMPTE = ("version", "extensions", "reglages", "accueil")
+PRIS_EN_COMPTE = ("version", "kodi_majeures", "extensions", "reglages", "accueil")
+
+# Réglages que config.json n'a PAS le droit de poser : une erreur (ou une modification
+# malveillante) fusionnée sur main s'appliquerait sur tous les boîtiers. Identifiants relevés
+# dans Kodi 21.2 (`tests/donnees/kodi_tous_reglages.json`, contrôlés par les tests).
+#  - services., addons., network., smb., nfs. : serveur web, télécommande réseau, UPnP, AirPlay,
+#    sources inconnues, mises à jour des extensions, proxy, clients de partage de fichiers ;
+#  - masterlock. : code de verrouillage ; general. : mises à jour des extensions ;
+#  - debug. : journaux, chemin de captures ; powermanagement., input. : alimentation, périphériques.
+PREFIXES_REFUSES = (
+    "services.",
+    "addons.",
+    "network.",
+    "smb.",
+    "nfs.",
+    "masterlock.",
+    "general.",
+    "debug.",
+    "powermanagement.",
+    "input.",
+)
+#  - choix d'une extension à exécuter (habillage, économiseur, météo, scrapers, visualisation,
+#    encodeur, sous-titres) : seule `locale.language` est permise ;
+#  - réglages de type chemin (écriture dans un dossier choisi) ; flux RSS distants.
+IDENTIFIANTS_REFUSES = frozenset(
+    (
+        "lookandfeel.skin",
+        "lookandfeel.soundskin",
+        "lookandfeel.rssedit",
+        "screensaver.mode",
+        "weather.addon",
+        "musiclibrary.albumsscraper",
+        "musiclibrary.artistsscraper",
+        "musicplayer.visualisation",
+        "audiocds.encoder",
+        "subtitles.tv",
+        "subtitles.movie",
+        "videolibrary.moviesetsfolder",
+        "musiclibrary.artistsfolder",
+        "audiocds.recordingpath",
+        "subtitles.custompath",
+        "pvrmenu.iconpath",
+    )
+)
 
 
 class ConfigInvalide(ValueError):
@@ -82,6 +126,41 @@ def decider_sous_titres(langue_audio, sous_titres):
     return None
 
 
+# --- Version de Kodi ------------------------------------------------------------------------------
+
+
+def majeure_kodi(texte):
+    """Version majeure lue dans `System.BuildVersion`, ou None si illisible.
+
+    Exemples : '21.2 (21.2.0) Git:20250330-abc', '22.0-ALPHA1 (22.0.0) Git:...', 'v21.0', '21'.
+    """
+    trouve = re.match(r"\s*[vV]?(\d{1,3})(?=[.\-\s(]|$)", texte or "")
+    return int(trouve.group(1)) if trouve else None
+
+
+def decider_version(majeures_validees, texte_version):
+    """(autorise, majeure) : la configuration n'est appliquée que sur une majeure validée.
+
+    Une version illisible est refusée (majeure None) : dans le doute, on ne touche à rien.
+    """
+    majeure = majeure_kodi(texte_version)
+    return (majeure in majeures_validees if majeure is not None else False), majeure
+
+
+def deja_signale(chemin, majeure):
+    """Le refus de cette majeure a-t-il déjà été notifié à l'écran ? (une seule fois)"""
+    try:
+        return json.loads(Path(chemin).read_text(encoding="utf-8")).get("majeure") == majeure
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def memoriser_signalement(chemin, majeure):
+    chemin = Path(chemin)
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    chemin.write_text(json.dumps({"majeure": majeure}), encoding="utf-8")
+
+
 # --- Configuration --------------------------------------------------------------------------------
 
 
@@ -91,8 +170,16 @@ def _liste_de_textes(valeur, nom):
     return list(valeur)
 
 
-def valider(config):
-    """Contrôle la forme de la configuration et la renvoie normalisée (clés inconnues refusées)."""
+def reglage_refuse(identifiant):
+    return identifiant in IDENTIFIANTS_REFUSES or identifiant.startswith(PREFIXES_REFUSES)
+
+
+def valider(config, refuser=True):
+    """Contrôle la forme de la configuration et la renvoie normalisée (clés inconnues refusées).
+
+    Un réglage de la liste de refus fait échouer la validation (`refuser=True` : construction du
+    dépôt, CI) ; avec `refuser=False` (boîtier) il est retiré et listé dans `config['refuses']`.
+    """
     if not isinstance(config, dict):
         raise ConfigInvalide("la configuration doit être un objet JSON")
     inconnues = sorted(set(config) - set(PRIS_EN_COMPTE))
@@ -101,13 +188,25 @@ def valider(config):
     version = config.get("version")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
         raise ConfigInvalide("version : entier >= 1 attendu")
+    majeures = config.get("kodi_majeures")
+    if (
+        not isinstance(majeures, list)
+        or not majeures
+        or not all(isinstance(m, int) and not isinstance(m, bool) and m >= 1 for m in majeures)
+    ):
+        raise ConfigInvalide("kodi_majeures : liste non vide d'entiers >= 1 attendue")
     extensions = _liste_de_textes(config.get("extensions", []), "extensions")
     reglages = config.get("reglages", {})
     if not isinstance(reglages, dict):
         raise ConfigInvalide("reglages : objet attendu")
+    refuses = []
     for cle, valeur in reglages.items():
         if not isinstance(cle, str) or "." not in cle:
             raise ConfigInvalide("reglages : identifiant invalide %r" % (cle,))
+        if reglage_refuse(cle):
+            if refuser:
+                raise ConfigInvalide("reglages.%s : réglage sensible refusé (liste de refus)" % cle)
+            refuses.append(cle)
         if not isinstance(valeur, (bool, int, str, list)):
             raise ConfigInvalide("reglages.%s : booléen, entier, texte ou liste attendu" % cle)
     accueil = config.get("accueil", {})
@@ -139,18 +238,20 @@ def valider(config):
         }
     return {
         "version": version,
+        "kodi_majeures": list(majeures),
         "extensions": extensions,
-        "reglages": dict(reglages),
+        "reglages": {c: v for c, v in reglages.items() if c not in refuses},
         "accueil": sortie_accueil,
+        "refuses": refuses,
     }
 
 
-def charger_config(chemin):
+def charger_config(chemin, refuser=True):
     try:
         brut = json.loads(Path(chemin).read_text(encoding="utf-8"))
     except (OSError, ValueError) as erreur:
         raise ConfigInvalide("config.json illisible : %s" % erreur.__class__.__name__) from None
-    return valider(brut)
+    return valider(brut, refuser)
 
 
 # --- État appliqué --------------------------------------------------------------------------------

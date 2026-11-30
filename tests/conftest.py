@@ -53,6 +53,7 @@ def config():
     return moteur.valider(
         {
             "version": 1,
+            "kodi_majeures": [21],
             "extensions": ["resource.language.fr_fr", "script.trakt"],
             "reglages": {"locale.language": "resource.language.fr_fr", "filecache.memorysize": 96},
             "accueil": {

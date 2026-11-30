@@ -1,5 +1,8 @@
 {
-  "version": 1,
+  "version": 2,
+  "kodi_majeures": [
+    21
+  ],
   "extensions": [
     "resource.language.fr_fr",
     "script.trakt"

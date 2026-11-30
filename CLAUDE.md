@@ -14,6 +14,9 @@ Publié par GitHub Pages à la fusion sur `main`. Mode d'emploi : `README.md`.
 - Le code des extensions tourne dans le Python embarqué de Kodi : syntaxe compatible 3.8, `from __future__ import
   annotations`, stdlib seule. Logique pure dans `resources/lib/kodileap/moteur.py` (aucun import de Kodi),
   couche `xbmc` dans `kodi_api.py` ; tests contre de fausses API, jamais de réseau.
+- `config.json` déclare `kodi_majeures` (versions de Kodi validées) : sur une autre majeure le service n'applique rien.
+  Les réglages sensibles (`services.`, `addons.`, `network.`…) sont refusés par `moteur.valider` (liste de refus).
+  Le dépôt a un dossier par version majeure de Kodi (`omega/` = 21) ; la racine ne sert que `repository.kodileap`.
 - **Changer `config.json` exige de passer son `version` à un entier supérieur ET d'incrémenter la version de
   `service.kodileap/addon.xml`** : sinon Kodi ne met rien à jour (la construction refuse le contenu modifié
   sans nouvelle version).

@@ -33,7 +33,13 @@ jobs:
         run: |
           set -Eeuo pipefail
           mkdir "$RUNNER_TEMP/zips"
-          for z in site/*/*.zip; do unzip -q "$z" -d "$RUNNER_TEMP/zips/$(basename "$z" .zip)"; done
+          n=0
+          # Racine et un dossier par version de Kodi : repository.kodileap y figure plusieurs fois.
+          while IFS= read -r -d '' z; do
+            n=$((n + 1))
+            unzip -q "$z" -d "$RUNNER_TEMP/zips/$n-$(basename "$z" .zip)"
+          done < <(find site -name '*.zip' -print0)
+          [ "$n" -ge 3 ] || { echo "zips attendus introuvables" >&2; exit 1; }
           find site "$RUNNER_TEMP/zips" -type f -print0 \
             | xargs -0 uv run --no-project --python 3.12 python scripts/secrets_check.py scan
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0

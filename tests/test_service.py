@@ -15,6 +15,7 @@ from conftest import FauxXbmc
 SERVICE = Path(__file__).resolve().parent.parent / "service.kodileap" / "service.py"
 CONFIG = {
     "version": 1,
+    "kodi_majeures": [21],
     "extensions": ["script.trakt"],
     "reglages": {"filecache.memorysize": 96},
 }
@@ -28,6 +29,7 @@ class Monde:
         self.faux.addons["script.trakt"] = True
         self.journal, self.notifications, self.attentes, self.joueurs = [], [], [], []
         self.reponses = iter(reponses)
+        self.version = "21.2 (21.2.0) Git:20250330-nogitfound"
         self.rpc = self.faux.executeJSONRPC
         self.dossier = tmp_path / "addon"
         self.profil = tmp_path / "profil"
@@ -59,6 +61,7 @@ class Monde:
         xbmc.log = lambda texte, niveau=1: self.journal.append((niveau, texte))
         xbmc.executeJSONRPC = lambda requete: self.rpc(requete)
         xbmc.getCondVisibility = self.faux.getCondVisibility
+        xbmc.getInfoLabel = lambda etiquette: {"System.BuildVersion": monde.version}[etiquette]
         xbmc.executebuiltin = self.faux.executebuiltin
         xbmcaddon = types.ModuleType("xbmcaddon")
         xbmcaddon.Addon = Addon
@@ -167,3 +170,67 @@ def test_onavstarted_regle_les_sous_titres(monde, monkeypatch):
     m.faux.joueurs = []  # plus de lecture : rien
     m.joueurs[0].onAVStarted()
     assert m.faux.appels_lecteur == []
+
+
+# --- Garde-fou de version (Kodi 22 : rien n'est appliqué) ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("version", "nom"),
+    [
+        ("22.0-ALPHA1 (22.0.0) Git:20260101-abc", "Kodi 22"),
+        ("23.0 (22.90.701) Git:xyz", "Kodi 23"),
+        ("20.5 (20.5.0) Git:old", "Kodi 20"),
+        ("inconnue", "cette version de Kodi"),
+        ("", "cette version de Kodi"),
+    ],
+)
+def test_version_non_validee_n_applique_rien_et_notifie_une_fois(monde, monkeypatch, version, nom):
+    m = monde(reponses=[True])
+    m.version = version
+    m.lancer(monkeypatch)
+    assert m.attentes == [3600]  # ni délai de démarrage ni application
+    assert m.faux.reglages["filecache.memorysize"] == 20
+    assert m.faux.skin_bools == set()
+    assert not (m.profil / "applique.json").exists()
+    assert m.joueurs == []  # pas d'écouteur de sous-titres sur une version non validée
+    assert m.notifications == [
+        ("Kodi Leap", f"{nom} pas encore pris en charge", "info", 8000, False)
+    ]
+    assert any("rien n'est appliqué" in t for t in m.textes(2))
+
+
+def test_le_refus_n_est_notifie_qu_une_fois_par_version_majeure(monde, monkeypatch):
+    m = monde(reponses=[True])
+    m.version = "22.0 (22.0.0) Git:abc"
+    m.lancer(monkeypatch)
+    m.notifications.clear()
+    m.reponses = iter([True])
+    m.lancer(monkeypatch)  # redémarrage de Kodi 22 : journalisé, pas re-notifié
+    assert m.notifications == []
+    assert any("rien n'est appliqué" in t for t in m.textes(2))
+    m.reponses = iter([True])
+    m.version = "23.0 (23.0.0) Git:abc"  # autre majeure : nouvelle notification
+    m.lancer(monkeypatch)
+    assert len(m.notifications) == 1
+
+
+def test_apres_retour_en_version_validee_la_configuration_s_applique(monde, monkeypatch):
+    m = monde(reponses=[True])
+    m.version = "22.0 (22.0.0) Git:abc"
+    m.lancer(monkeypatch)
+    m.reponses = iter([False, True])
+    m.version = "21.2 (21.2.0) Git:abc"
+    m.lancer(monkeypatch)
+    assert m.faux.reglages["filecache.memorysize"] == 96
+
+
+def test_reglage_sensible_de_la_config_est_ignore_et_journalise(monde, monkeypatch):
+    config = dict(CONFIG, reglages={"filecache.memorysize": 96, "services.webserver": True})
+    m = monde(config, reponses=[False, True])
+    m.faux.reglages["services.webserver"] = False
+    m.lancer(monkeypatch)
+    assert m.faux.reglages["filecache.memorysize"] == 96
+    assert m.faux.reglages["services.webserver"] is False  # jamais posé
+    assert any("services.webserver" in t for t in m.textes(2))
+    assert m.notifications  # le reste de la configuration est appliqué normalement

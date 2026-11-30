@@ -71,3 +71,61 @@ def test_les_extensions_de_la_config_sont_des_dependances_du_service(config):
     addon = ElementTree.parse(RACINE / "service.kodileap" / "addon.xml").getroot()
     importees = {i.get("addon") for i in addon.findall("requires/import")}
     assert set(config["extensions"]) <= importees
+
+
+# --- Liste de refus contre les identifiants réels de Kodi 21.2 ----------------------------------
+
+
+@pytest.fixture(scope="module")
+def tous():
+    donnees = json.loads((DONNEES / "kodi_tous_reglages.json").read_text(encoding="utf-8"))
+    assert donnees["kodi"].startswith("21.")
+    return donnees["reglages"]
+
+
+def test_la_liste_de_refus_ne_contient_que_des_identifiants_qui_existent(tous):
+    inconnus = sorted(moteur.IDENTIFIANTS_REFUSES - set(tous))
+    assert inconnus == [], f"absents de Kodi 21.2 (faute de frappe ?) : {inconnus}"
+
+
+def test_chaque_prefixe_refuse_correspond_a_de_vrais_reglages(tous):
+    for prefixe in moteur.PREFIXES_REFUSES:
+        assert any(i.startswith(prefixe) for i in tous), f"{prefixe} ne correspond à rien"
+
+
+@pytest.mark.parametrize(
+    "identifiant",
+    [
+        "services.webserver",
+        "services.esenabled",
+        "services.upnp",
+        "services.airplay",
+        "addons.unknownsources",
+        "network.usehttpproxy",
+        "network.httpproxyserver",
+        "masterlock.lockcode",
+        "general.addonupdates",
+    ],
+)
+def test_les_reglages_sensibles_cites_par_le_ticket_existent_et_sont_refuses(tous, identifiant):
+    assert identifiant in tous
+    assert moteur.reglage_refuse(identifiant)
+
+
+def test_tout_reglage_chemin_ou_extension_est_refuse_sauf_la_langue(tous):
+    # Un chemin écrit dans un dossier choisi ; une extension désignée pour s'exécuter.
+    oublies = [
+        i
+        for i, type_ in tous.items()
+        if type_ in ("path", "addon") and i != "locale.language" and not moteur.reglage_refuse(i)
+    ]
+    assert oublies == [], f"à ajouter à la liste de refus : {oublies}"
+
+
+def test_la_configuration_livree_ne_touche_a_aucun_reglage_refuse(config, tous):
+    assert [c for c in config["reglages"] if moteur.reglage_refuse(c)] == []
+    assert config["refuses"] == []
+
+
+def test_la_configuration_livree_valide_kodi_21(config):
+    assert config["kodi_majeures"] == [21]

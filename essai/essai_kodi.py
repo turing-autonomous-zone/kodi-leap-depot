@@ -100,6 +100,11 @@ def capture(nom: str, attente: int = 6) -> None:
     print(f"  capture {nom}", flush=True)
 
 
+def version_installee(identifiant: str) -> str | None:
+    reponse = rpc("Addons.GetAddonDetails", {"addonid": identifiant, "properties": ["version"]})
+    return reponse.get("result", {}).get("addon", {}).get("version")
+
+
 def reglage(identifiant: str):
     return rpc("Settings.GetSettingValue", {"setting": identifiant})["result"]["value"]
 
@@ -110,27 +115,31 @@ def decompresser(archive: Path, dest: Path) -> None:
 
 
 def preparer_depot(site: Path) -> None:
-    """Construit le dépôt puis y ajoute les extensions tierces et réécrit addons.xml (+ md5)."""
+    """Construit le dépôt puis ajoute les extensions tierces au dossier `omega/` (celui que lit
+    repository.kodileap pour Kodi 21) et réécrit son addons.xml (+ md5)."""
     subprocess.run(
         [sys.executable, str(DEPOT / "scripts" / "construire_depot.py"), "--sortie", str(site),
          "--url-base", URL],
         check=True,
     )  # fmt: skip
-    morceaux = [(site / "addons.xml").read_text(encoding="utf-8")]
+    omega = site / "omega"
+    morceaux = [(omega / "addons.xml").read_text(encoding="utf-8")]
     corps = morceaux[0].split("<addons>\n", 1)[1].rsplit("</addons>", 1)[0]
     for dossier in sorted(TIERS.iterdir()):
         ident, version, xml = construire_depot.lire_addon(dossier)
-        construire_depot.zipper(dossier, site / ident / f"{ident}-{version}.zip")
+        construire_depot.zipper(dossier, omega / ident / f"{ident}-{version}.zip")
         corps += xml + "\n"
     addons = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<addons>\n'
         + corps
         + "</addons>\n"
     )
-    (site / "addons.xml").write_text(addons, encoding="utf-8")
+    (omega / "addons.xml").write_text(addons, encoding="utf-8")
     import hashlib
 
-    (site / "addons.xml.md5").write_text(hashlib.md5(addons.encode()).hexdigest(), encoding="ascii")
+    (omega / "addons.xml.md5").write_text(
+        hashlib.md5(addons.encode()).hexdigest(), encoding="ascii"
+    )
 
 
 def installer_service(etat: Path) -> None:
@@ -179,6 +188,16 @@ def releve(config: dict) -> None:
     sortie = {"kodi": f"{version['major']}.{version['minor']}", "reglages": reglages}
     (SORTIE / "kodi_reglages.json").write_text(
         json.dumps(sortie, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    tout = {cle: fiche["type"] for cle, fiche in tous.items()}
+    (SORTIE / "kodi_tous_reglages.json").write_text(
+        json.dumps(
+            {"kodi": sortie["kodi"], "reglages": dict(sorted(tout.items()))},
+            indent=1,
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
     )
     noms = set()
     for xml in Path("/usr/share/kodi/addons/skin.estuary/xml").glob("*.xml"):
@@ -284,9 +303,19 @@ def main() -> int:
     )
     (KODI / "addons").mkdir(parents=True, exist_ok=True)
     manifeste = json.loads((site / "manifeste.json").read_text(encoding="utf-8"))
-    version = manifeste["repository.kodileap"]["version"]
-    decompresser(
-        site / "repository.kodileap" / f"repository.kodileap-{version}.zip", KODI / "addons"
+    version = manifeste["racine"]["repository.kodileap"]["version"]
+    # Boîtier déjà équipé : repository.kodileap 1.0.0 (un seul <dir>, la racine), tel que publié.
+    ancien = (DEPOT / "essai" / "depot-1.0.0" / "repository.kodileap" / "addon.xml").read_text(
+        encoding="utf-8"
+    )
+    (KODI / "addons" / "repository.kodileap").mkdir(parents=True, exist_ok=True)
+    (KODI / "addons" / "repository.kodileap" / "addon.xml").write_text(
+        ancien.replace(construire_depot.URL_PAR_DEFAUT, URL), encoding="utf-8"
+    )
+    depart = (
+        ElementTree.parse(KODI / "addons" / "repository.kodileap" / "addon.xml")
+        .getroot()
+        .get("version")
     )
     shutil.copytree(
         DEPOT / "essai" / "script.essai", KODI / "addons" / "script.essai", dirs_exist_ok=True
@@ -300,19 +329,45 @@ def main() -> int:
     builtin("ActivateWindow(home)")
     capture("01-accueil-avant.png")
 
-    etape("Installation de service.kodileap depuis le dépôt")
+    etape("Migration : repository.kodileap 1.0.0 (racine) reçoit la version avec <dir> par version")
+    verifier(depart == "1.0.0", "départ : dépôt 1.0.0 installé (avant le premier démarrage)")
+    builtin("UpdateAddonRepos")
+    verifier(
+        attendre(lambda: version_installee("repository.kodileap") == version, 120, 3),
+        f"le dépôt passe en {version} depuis la racine",
+    )
+    time.sleep(5)
+    journal = (KODI / "temp" / "kodi.log").read_text(encoding="utf-8", errors="ignore")
+    verifier(
+        "does not have any directory matching" not in journal, "Kodi 21.2 voit un <dir> valide"
+    )
+    builtin("UpdateAddonRepos")
+    time.sleep(10)
+
+    etape("Installation de service.kodileap depuis le dépôt (dossier omega/)")
     etat = KODI / "userdata" / "addon_data" / "service.kodileap" / "applique.json"
     installer_service(etat)
     verifier(etat.exists(), "configuration appliquée (applique.json écrit)")
     time.sleep(5)
     contenu = json.loads(etat.read_text(encoding="utf-8")) if etat.exists() else {}
     print("  état :", contenu)
-    verifier(contenu == {"version": 1, "restant": []}, "version 1 appliquée, rien à retenter")
-
-    etape("Vérification réglage par réglage (JSON-RPC)")
     config = json.loads(
         (DEPOT / "service.kodileap" / "resources" / "config.json").read_text(encoding="utf-8")
     )
+    verifier(
+        contenu == {"version": config["version"], "restant": []},
+        f"version {config['version']} appliquée, rien à retenter",
+    )
+    journal = (KODI / "temp" / "kodi.log").read_text(encoding="utf-8", errors="ignore")
+    verifier(
+        "pas encore pris en charge" not in journal, "Kodi 21.2 : version validée, pas de refus"
+    )
+    verifier(
+        "n'est pas validée" not in journal and "sensible ignoré" not in journal,
+        "ni refus de version ni réglage sensible journalisé",
+    )
+
+    etape("Vérification réglage par réglage (JSON-RPC)")
     for cle, attendu in config["reglages"].items():
         verifier(reglage(cle) == attendu, f"{cle} = {attendu!r}")
     for ext in config["extensions"]:
@@ -357,7 +412,7 @@ def main() -> int:
     time.sleep(25)
     journal = (KODI / "temp" / "kodi.log").read_text(encoding="utf-8", errors="ignore")
     verifier(
-        "[service.kodileap] configuration 1 déjà appliquée" in journal,
+        f"[service.kodileap] configuration {config['version']} déjà appliquée" in journal,
         "2e démarrage : déjà appliquée",
     )
     for cle, attendu in config["reglages"].items():
@@ -366,6 +421,27 @@ def main() -> int:
     releve(config)
     builtin("ActivateWindow(home)")
     capture("07-accueil-redemarre.png", 8)
+
+    etape("Dépôt ignoré par un Kodi hors des bornes du <dir> (simulé : bornes 22.x)")
+    arreter_kodi()
+    fichier = KODI / "addons" / "repository.kodileap" / "addon.xml"
+    texte = fichier.read_text(encoding="utf-8")
+    verifier('minversion="21.0.0"' in texte, "bornes 21.0.0 à 21.99.99 dans le dépôt installé")
+    fichier.write_text(
+        texte.replace('minversion="21.0.0"', 'minversion="22.0.0"').replace(
+            'maxversion="21.99.99"', 'maxversion="22.99.99"'
+        ),
+        encoding="utf-8",
+    )
+    lancer_kodi()
+    time.sleep(10)
+    builtin("UpdateAddonRepos")
+    time.sleep(15)
+    journal = (KODI / "temp" / "kodi.log").read_text(encoding="utf-8", errors="ignore")
+    verifier(
+        "does not have any directory matching" in journal,
+        "Kodi 21.2 ignore un dépôt dont les <dir> visent la version 22",
+    )
     arreter_kodi()
     print("\nÉCHECS :" if ECHECS else "\nTout est vert.", *ECHECS, sep="\n  ")
     return 1 if ECHECS else 0

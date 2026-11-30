@@ -49,7 +49,7 @@ def test_etats_d_une_extension():
 def test_le_service_ne_lance_jamais_installaddon():
     # Kodi 21 pose une question à l'écran (« Extension requise ») à chaque InstallAddon : interdit.
     xbmc = FauxXbmc()
-    config = valider({"version": 1, "extensions": ["script.trakt"]})
+    config = valider({"version": 1, "kodi_majeures": [21], "extensions": ["script.trakt"]})
     resultat = appliquer(config, api(xbmc), Path(tempfile.mkdtemp()) / "e.json")
     assert resultat["echecs"] == ["extension:script.trakt"]
     assert xbmc.builtins == []
@@ -86,6 +86,7 @@ def test_de_bout_en_bout_moteur_et_couche_kodi(tmp_path):
     config = valider(
         {
             "version": 1,
+            "kodi_majeures": [21],
             "extensions": [],
             "reglages": {"locale.language": "resource.language.fr_fr", "filecache.memorysize": 96},
             "accueil": {"skin": "skin.estuary", "masquer": ["HomeMenuNoMusicButton"]},

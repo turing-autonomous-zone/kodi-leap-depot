@@ -17,6 +17,10 @@ class ApiKodi(Api):
         self.moniteur = moniteur
         self.delai_skin = delai_skin
 
+    def version_kodi(self):
+        """Texte de `System.BuildVersion` (ex. '21.2 (21.2.0) Git:...')."""
+        return self.xbmc.getInfoLabel("System.BuildVersion")
+
     # --- JSON-RPC ---------------------------------------------------------------------------------
 
     def appel(self, methode, parametres=None):

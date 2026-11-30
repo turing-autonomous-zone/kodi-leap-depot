@@ -2,6 +2,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Construit le dépôt Kodi publié par GitHub Pages (addons.xml, .md5, zips, manifeste, index).
 
+Disposition publiée (un dossier par version majeure de Kodi, `omega/` = Kodi 21) :
+  /addons.xml, /repository.kodileap/…   racine : SEULEMENT repository.kodileap. C'est ce que lisent
+                                         les boîtiers déjà équipés de repository.kodileap 1.0.0
+                                         (dont l'unique <dir> pointe ici) pour recevoir 1.1.0.
+  /omega/addons.xml, /omega/<id>/…      repository.kodileap + service.kodileap pour Kodi 21.
+`repository.kodileap` 1.1.0+ déclare un `<dir minversion maxversion>` par dossier ; Kodi compare ces
+bornes à la version de `xbmc.addon` (21.2.0 pour Kodi 21.2) et ignore les autres.
+
 Usage :
   uv run --no-project --python 3.12 scripts/construire_depot.py [--sortie site]
                                                                 [--publie URL_OU_CHEMIN]
@@ -9,8 +17,8 @@ Usage :
 
 - `--publie` : manifeste.json déjà publié (URL ou fichier). Une extension ne peut ni reculer de
   version ni changer de contenu sans changer de version (Kodi ne la mettrait jamais à jour).
-  Absent ou introuvable
-  (premier déploiement) : contrôle ignoré.
+  Absent ou introuvable (premier déploiement) : contrôle ignoré. L'ancien format plat
+  (avant les dossiers par version) est converti.
 - `--url-base` : remplace l'adresse de publication de repository.kodileap (essais locaux).
 L'identité d'une extension est l'`empreinte` de son contenu décompressé (noms et octets triés,
 après remplacements), jamais le hash du zip : le niveau de compression dépend de la zlib de
@@ -32,7 +40,16 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 RACINE = Path(__file__).resolve().parent.parent
-EXTENSIONS = ("repository.kodileap", "service.kodileap")
+# Racine de Pages : uniquement le dépôt (transition des boîtiers en repository.kodileap 1.0.0).
+EXTENSIONS_RACINE = ("repository.kodileap",)
+# Un dossier par version majeure de Kodi : bornes sur la version de xbmc.addon, extensions servies.
+DOSSIERS_KODI = {
+    "omega": {
+        "minversion": "21.0.0",
+        "maxversion": "21.99.99",
+        "extensions": ("repository.kodileap", "service.kodileap"),
+    },
+}
 URL_PAR_DEFAUT = "https://turing-autonomous-zone.github.io/kodi-leap-depot/"
 DATE_FIXE = (2020, 1, 1, 0, 0, 0)
 IGNORES = {"__pycache__", ".pytest_cache", ".ruff_cache"}
@@ -138,66 +155,130 @@ def page_index(titre: str, liens: list[tuple[str, str]]) -> str:
     )
 
 
-def construire(racine: Path, sortie: Path, url_base: str | None = None) -> dict:
-    """Écrit le dépôt dans `sortie` et renvoie le manifeste {id: {version, empreinte}}."""
-    from kodileap import moteur  # validation de config.json avant toute publication
+def verifier_dirs(racine: Path) -> None:
+    """Les <dir> de repository.kodileap doivent correspondre exactement à DOSSIERS_KODI."""
+    addon = ElementTree.parse(racine / "repository.kodileap" / "addon.xml").getroot()
+    dirs = addon.findall("extension[@point='xbmc.addon.repository']/dir")
+    declares = {
+        (d.get("minversion"), d.get("maxversion"), (d.findtext("datadir") or "").strip()): d
+        for d in dirs
+    }
+    attendus = {}
+    for nom, infos in DOSSIERS_KODI.items():
+        attendus[(infos["minversion"], infos["maxversion"], f"{URL_PAR_DEFAUT}{nom}/")] = nom
+    if set(declares) != set(attendus):
+        raise ErreurConstruction(
+            "repository.kodileap/addon.xml : les <dir> ne correspondent pas à DOSSIERS_KODI "
+            f"(déclarés {sorted(declares)}, attendus {sorted(attendus)})"
+        )
+    for (_, _, datadir), d in declares.items():
+        nom = attendus[(d.get("minversion"), d.get("maxversion"), datadir)]
+        info, controle = (d.findtext("info") or "").strip(), (d.findtext("checksum") or "").strip()
+        if info != f"{datadir}addons.xml" or controle != f"{datadir}addons.xml.md5":
+            raise ErreurConstruction(f"<dir> {nom} : info/checksum incohérents avec datadir")
 
-    try:
-        moteur.charger_config(racine / "service.kodileap" / "resources" / "config.json")
-    except moteur.ConfigInvalide as erreur:
-        raise ErreurConstruction(f"config.json invalide : {erreur}") from None
-    remplacements = {URL_PAR_DEFAUT: url_base.rstrip("/") + "/"} if url_base else None
-    sortie.mkdir(parents=True, exist_ok=True)
-    manifeste, morceaux, liens_racine = {}, [], []
-    for identifiant in EXTENSIONS:
+
+def ecrire_depot(
+    racine: Path, base: Path, extensions: tuple[str, ...], remplacements: dict | None, liens: list
+) -> dict:
+    """Écrit addons.xml, .md5, zips et index d'un dossier du dépôt ; renvoie son manifeste."""
+    base.mkdir(parents=True, exist_ok=True)
+    manifeste, morceaux = {}, []
+    for identifiant in extensions:
         dossier = racine / identifiant
         ident, version, corps = lire_addon(dossier)
         if remplacements:
             for ancien, nouveau in remplacements.items():
                 corps = corps.replace(ancien, nouveau)
         nom_zip = f"{ident}-{version}.zip"
-        signature = zipper(dossier, sortie / ident / nom_zip, remplacements)
+        signature = zipper(dossier, base / ident / nom_zip, remplacements)
         manifeste[ident] = {"version": version, "empreinte": signature}
         morceaux.append(corps)
-        (sortie / ident / "index.html").write_text(
+        (base / ident / "index.html").write_text(
             page_index(ident, [(nom_zip, nom_zip)]), encoding="utf-8"
         )
-        liens_racine.append((f"{ident}/", f"{ident}/"))
+        liens.append((f"{ident}/", f"{ident}/"))
     addons = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<addons>\n'
     addons += "\n".join(morceaux) + "\n</addons>\n"
     ElementTree.fromstring(addons.encode("utf-8"))  # doit rester un XML valide
-    (sortie / "addons.xml").write_text(addons, encoding="utf-8", newline="\n")
-    (sortie / "addons.xml.md5").write_text(
+    (base / "addons.xml").write_text(addons, encoding="utf-8", newline="\n")
+    (base / "addons.xml.md5").write_text(
         hashlib.md5(addons.encode("utf-8")).hexdigest(), encoding="ascii"
+    )
+    liens += [("addons.xml", "addons.xml"), ("addons.xml.md5", "addons.xml.md5")]
+    return manifeste
+
+
+def construire(racine: Path, sortie: Path, url_base: str | None = None) -> dict:
+    """Écrit le dépôt dans `sortie` ; renvoie le manifeste {dossier: {id: {version, empreinte}}}."""
+    from kodileap import moteur  # validation de config.json avant toute publication
+
+    try:
+        moteur.charger_config(racine / "service.kodileap" / "resources" / "config.json")
+    except moteur.ConfigInvalide as erreur:
+        raise ErreurConstruction(f"config.json invalide : {erreur}") from None
+    verifier_dirs(racine)
+    remplacements = {URL_PAR_DEFAUT: url_base.rstrip("/") + "/"} if url_base else None
+    sortie.mkdir(parents=True, exist_ok=True)
+    manifeste, liens_racine = {}, []
+    for nom, infos in DOSSIERS_KODI.items():
+        liens = []
+        manifeste[nom] = ecrire_depot(
+            racine, sortie / nom, infos["extensions"], remplacements, liens
+        )
+        (sortie / nom / "index.html").write_text(
+            page_index(f"Kodi {infos['minversion']} à {infos['maxversion']}", liens),
+            encoding="utf-8",
+        )
+        liens_racine.append((f"{nom}/", f"{nom}/"))
+    liens_racine_extensions = []
+    manifeste["racine"] = ecrire_depot(
+        racine, sortie, EXTENSIONS_RACINE, remplacements, liens_racine_extensions
+    )
+    (sortie / "index.html").write_text(
+        page_index("Dépôt Kodi Leap", liens_racine + liens_racine_extensions), encoding="utf-8"
     )
     (sortie / "manifeste.json").write_text(
         json.dumps(manifeste, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    liens_racine += [("addons.xml", "addons.xml"), ("addons.xml.md5", "addons.xml.md5")]
-    (sortie / "index.html").write_text(
-        page_index("Dépôt Kodi Leap", liens_racine), encoding="utf-8"
     )
     (sortie / ".nojekyll").write_text("", encoding="utf-8")
     return manifeste
 
 
+def normaliser_publie(publie: dict) -> dict:
+    """Ancien format plat {id: {version, empreinte}} -> {dossier: {...}} (tout à la racine)."""
+    if publie and all(isinstance(v, dict) and "version" in v for v in publie.values()):
+        plat = publie
+        return {
+            "omega": dict(plat),
+            "racine": {k: v for k, v in plat.items() if k in EXTENSIONS_RACINE},
+        }
+    return publie
+
+
 def comparer_au_publie(nouveau: dict, publie: dict) -> list[str]:
-    """Erreurs si une extension recule, ou change de contenu sans changer de version."""
+    """Erreurs si une extension recule, ou change de contenu sans changer de version.
+
+    Comparaison par dossier (une même extension peut avoir une version par version de Kodi).
+    """
     erreurs = []
-    for identifiant, courant in nouveau.items():
-        ancien = publie.get(identifiant)
-        if not ancien:
-            continue
-        a, n = version_tuple(ancien["version"]), version_tuple(courant["version"])
-        if n < a:
-            erreurs.append(
-                f"{identifiant} : version {courant['version']} < publiée {ancien['version']}"
-            )
-        elif n == a and courant["empreinte"] != ancien["empreinte"]:
-            erreurs.append(
-                f"{identifiant} : contenu modifié sans changer de version ({courant['version']}) : "
-                "incrémente la version dans addon.xml, sinon Kodi ne la mettra jamais à jour"
-            )
+    publie = normaliser_publie(publie)
+    for dossier, extensions in nouveau.items():
+        for identifiant, courant in extensions.items():
+            ancien = publie.get(dossier, {}).get(identifiant)
+            if not ancien:
+                continue
+            nom = f"{dossier}/{identifiant}"
+            a, n = version_tuple(ancien["version"]), version_tuple(courant["version"])
+            if n < a:
+                erreurs.append(
+                    f"{nom} : version {courant['version']} < publiée {ancien['version']}"
+                )
+            elif n == a and courant["empreinte"] != ancien["empreinte"]:
+                erreurs.append(
+                    f"{nom} : contenu modifié sans changer de version ({courant['version']}) : "
+                    "incrémente la version dans addon.xml, sinon Kodi ne la mettra jamais à jour"
+                )
     return erreurs
 
 
@@ -239,8 +320,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERREUR : {erreur}", file=sys.stderr)
     if erreurs:
         return 1
-    for identifiant, infos in manifeste.items():
-        print(f"{identifiant} {infos['version']} empreinte {infos['empreinte'][:12]}")
+    for dossier, extensions in manifeste.items():
+        for identifiant, infos in extensions.items():
+            print(f"{dossier}/{identifiant} {infos['version']} empreinte {infos['empreinte'][:12]}")
     print(f"dépôt construit dans {args.sortie}")
     return 0
 

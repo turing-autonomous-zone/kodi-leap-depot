@@ -145,7 +145,7 @@ def test_ecriture_d_etat_cree_le_dossier_et_ne_laisse_pas_de_temporaire(tmp_path
     assert [p.name for p in chemin.parent.iterdir()] == ["applique.json"]
 
 
-BASE = {"version": 1, "extensions": [], "reglages": {}, "accueil": {}}
+BASE = {"version": 1, "kodi_majeures": [21], "extensions": [], "reglages": {}, "accueil": {}}
 
 
 @pytest.mark.parametrize(
@@ -225,3 +225,113 @@ def test_audio_etranger_sans_sous_titre_francais_ne_fait_rien():
     assert moteur.decider_sous_titres("eng", [EN]) is None
     assert moteur.decider_sous_titres("eng", []) is None
     assert moteur.decider_sous_titres("eng", [{"index": 0}]) is None
+
+
+# --- Version de Kodi ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("texte", "majeure"),
+    [
+        ("21.2 (21.2.0) Git:20250330-nogitfound", 21),
+        ("21.0 (21.0.0) Git:abc", 21),
+        ("22.0-ALPHA1 (22.0.0) Git:20260101-abc", 22),
+        ("23.0-ALPHA1 (22.90.701) Git:xyz", 23),
+        ("  v21.1", 21),
+        ("21", 21),
+        ("21-rc2", 21),
+        ("", None),
+        (None, None),
+        ("inconnue", None),
+        ("Kodi 21.2", None),
+        (".21", None),
+    ],
+)
+def test_majeure_kodi_lue_de_facon_robuste(texte, majeure):
+    assert moteur.majeure_kodi(texte) == majeure
+
+
+def test_decider_version():
+    assert moteur.decider_version([21], "21.2 (21.2.0) Git:abc") == (True, 21)
+    assert moteur.decider_version([21, 22], "22.0-ALPHA1 (22.0.0)") == (True, 22)
+    assert moteur.decider_version([21], "22.0-ALPHA1 (22.0.0)") == (False, 22)
+    assert moteur.decider_version([21], "illisible") == (False, None)
+    assert moteur.decider_version([21], "") == (False, None)
+
+
+def test_signalement_memorise_par_majeure(tmp_path):
+    fichier = tmp_path / "profil" / "version_refusee.json"
+    assert moteur.deja_signale(fichier, 22) is False
+    moteur.memoriser_signalement(fichier, 22)
+    assert moteur.deja_signale(fichier, 22) is True
+    assert moteur.deja_signale(fichier, 23) is False
+    fichier.write_text("{abîmé", encoding="utf-8")
+    assert moteur.deja_signale(fichier, 22) is False
+
+
+@pytest.mark.parametrize("valeur", [None, [], "21", [0], [True], [21.5], ["21"]])
+def test_kodi_majeures_obligatoire_et_bien_forme(valeur):
+    config = dict(BASE, kodi_majeures=valeur)
+    with pytest.raises(ConfigInvalide, match="kodi_majeures"):
+        valider(config)
+    sans = {k: v for k, v in BASE.items() if k != "kodi_majeures"}
+    with pytest.raises(ConfigInvalide, match="kodi_majeures"):
+        valider(sans)
+
+
+# --- Liste de refus (réglages sensibles) --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "identifiant",
+    [
+        "services.webserver",
+        "services.esenabled",
+        "services.esallinterfaces",
+        "addons.unknownsources",
+        "addons.updatemode",
+        "network.usehttpproxy",
+        "network.httpproxyserver",
+        "smb.workgroup",
+        "nfs.version",
+        "masterlock.lockcode",
+        "general.addonupdates",
+        "debug.screenshotpath",
+        "powermanagement.shutdownstate",
+        "input.enablemouse",
+        "lookandfeel.skin",
+        "screensaver.mode",
+        "weather.addon",
+        "subtitles.custompath",
+        "videolibrary.moviesetsfolder",
+    ],
+)
+def test_reglage_sensible_refuse_a_la_construction(identifiant):
+    config = dict(BASE, reglages={identifiant: True})
+    with pytest.raises(ConfigInvalide, match="réglage sensible refusé"):
+        valider(config)
+
+
+def test_reglage_sensible_retire_et_liste_sur_un_boitier():
+    config = dict(BASE, reglages={"filecache.memorysize": 96, "services.webserver": True})
+    sortie = valider(config, refuser=False)
+    assert sortie["reglages"] == {"filecache.memorysize": 96}
+    assert sortie["refuses"] == ["services.webserver"]
+    assert valider(dict(BASE), refuser=False)["refuses"] == []
+
+
+@pytest.mark.parametrize(
+    "identifiant",
+    ["locale.language", "locale.country", "filecache.buffermode", "myvideos.extractthumb"],
+)
+def test_reglages_ordinaires_restent_permis(identifiant):
+    assert valider(dict(BASE, reglages={identifiant: 1}))["refuses"] == []
+
+
+def test_charger_config_applique_la_liste_de_refus(tmp_path):
+    chemin = tmp_path / "c.json"
+    contenu = dict(BASE, reglages={"network.usehttpproxy": True})
+    chemin.write_text(json.dumps(contenu), encoding="utf-8")
+    with pytest.raises(ConfigInvalide, match="réglage sensible"):
+        moteur.charger_config(chemin)
+    assert moteur.charger_config(chemin, refuser=False)["refuses"] == ["network.usehttpproxy"]
