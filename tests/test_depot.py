@@ -16,6 +16,11 @@ import secrets_check
 RACINE = Path(__file__).resolve().parent.parent
 
 
+def version_de(identifiant: str) -> str:
+    """Version courante lue dans addon.xml : aucun numéro codé en dur dans les tests."""
+    return cd.lire_addon(RACINE / identifiant)[1]
+
+
 @pytest.fixture(scope="module")
 def site(tmp_path_factory):
     sortie = tmp_path_factory.mktemp("site")
@@ -50,7 +55,8 @@ def test_chaque_extension_a_son_zip_au_chemin_attendu_par_kodi(site):
 
 
 def test_le_zip_du_service_contient_ce_que_kodi_charge(site):
-    with zipfile.ZipFile(site / "service.kodileap" / "service.kodileap-1.1.0.zip") as zf:
+    version = version_de("service.kodileap")
+    with zipfile.ZipFile(site / "service.kodileap" / f"service.kodileap-{version}.zip") as zf:
         noms = set(zf.namelist())
     assert {
         "service.kodileap/service.py",
@@ -60,10 +66,36 @@ def test_le_zip_du_service_contient_ce_que_kodi_charge(site):
     } <= noms
 
 
-def test_zips_reproductibles(tmp_path):
+def test_empreintes_reproductibles(tmp_path):
     a = cd.construire(RACINE, tmp_path / "a")
     b = cd.construire(RACINE, tmp_path / "b")
     assert a == b
+
+
+def test_l_empreinte_ignore_la_compression(tmp_path):
+    # Même contenu, niveau de compression différent (la zlib de l'interpréteur peut changer) :
+    # les octets du zip diffèrent, l'empreinte non.
+    dossier = RACINE / "service.kodileap"
+    e9 = cd.zipper(dossier, tmp_path / "n9.zip", niveau=9)
+    e1 = cd.zipper(dossier, tmp_path / "n1.zip", niveau=0)
+    assert (tmp_path / "n9.zip").read_bytes() != (tmp_path / "n1.zip").read_bytes()
+    assert (
+        e9 == e1 == cd.empreinte_zip(tmp_path / "n9.zip") == cd.empreinte_zip(tmp_path / "n1.zip")
+    )
+
+
+def test_l_empreinte_change_avec_un_octet_ou_un_nom():
+    base = {"a/x": b"1", "a/y": b"2"}
+    assert cd.empreinte(base) == cd.empreinte(dict(reversed(list(base.items()))))
+    assert cd.empreinte(base) != cd.empreinte({"a/x": b"1", "a/y": b"3"})
+    assert cd.empreinte(base) != cd.empreinte({"a/x": b"1", "a/z": b"2"})
+
+
+def test_l_empreinte_du_manifeste_est_celle_du_zip_publie(site):
+    manifeste = json.loads((site / "manifeste.json").read_text(encoding="utf-8"))
+    for ident, infos in manifeste.items():
+        archive = site / ident / f"{ident}-{infos['version']}.zip"
+        assert cd.empreinte_zip(archive) == infos["empreinte"]
 
 
 def test_manifeste_ecrit_et_pages_d_index(site):
@@ -72,7 +104,7 @@ def test_manifeste_ecrit_et_pages_d_index(site):
     # Index HTML : c'est lui que Kodi parcourt quand le boîtier ajoute la source web.
     assert 'href="repository.kodileap/"' in (site / "index.html").read_text(encoding="utf-8")
     page = (site / "repository.kodileap" / "index.html").read_text(encoding="utf-8")
-    assert 'href="repository.kodileap-1.0.0.zip"' in page
+    assert f'href="repository.kodileap-{version_de("repository.kodileap")}.zip"' in page
     assert (site / ".nojekyll").exists()
 
 
@@ -93,7 +125,8 @@ def test_url_base_remplace_l_adresse_partout(tmp_path):
     assert "http://127.0.0.1:8099/addons.xml.md5" in (tmp_path / "addons.xml").read_text(
         encoding="utf-8"
     )
-    archive = tmp_path / "repository.kodileap" / "repository.kodileap-1.0.0.zip"
+    version = version_de("repository.kodileap")
+    archive = tmp_path / "repository.kodileap" / f"repository.kodileap-{version}.zip"
     with zipfile.ZipFile(archive) as zf:
         assert "http://127.0.0.1:8099/" in zf.read("repository.kodileap/addon.xml").decode("utf-8")
 
@@ -118,7 +151,7 @@ def test_versions_valides_et_invalides():
 
 
 def manifeste(**versions):
-    return {k: {"version": v[0], "sha256": v[1]} for k, v in versions.items()}
+    return {k: {"version": v[0], "empreinte": v[1]} for k, v in versions.items()}
 
 
 def test_publication_avec_version_superieure_acceptee():
@@ -151,8 +184,10 @@ def test_premier_deploiement_sans_manifeste_publie(tmp_path):
 
 
 def test_manifeste_publie_lu_depuis_un_fichier(tmp_path):
-    (tmp_path / "m.json").write_text('{"a": {"version": "1.0.0", "sha256": "x"}}', encoding="utf-8")
-    assert cd.lire_publie(str(tmp_path / "m.json")) == {"a": {"version": "1.0.0", "sha256": "x"}}
+    (tmp_path / "m.json").write_text(
+        '{"a": {"version": "1.0.0", "empreinte": "x"}}', encoding="utf-8"
+    )
+    assert cd.lire_publie(str(tmp_path / "m.json")) == {"a": {"version": "1.0.0", "empreinte": "x"}}
     (tmp_path / "abime.json").write_text("{", encoding="utf-8")
     with pytest.raises(cd.ErreurConstruction):
         cd.lire_publie(str(tmp_path / "abime.json"))
@@ -162,7 +197,7 @@ def test_cli_refuse_un_contenu_modifie_sans_nouvelle_version(tmp_path, capsys):
     sortie = tmp_path / "site"
     assert cd.main(["--sortie", str(sortie)]) == 0
     publie = json.loads((sortie / "manifeste.json").read_text(encoding="utf-8"))
-    publie["service.kodileap"]["sha256"] = "autre-contenu"
+    publie["service.kodileap"]["empreinte"] = "autre-contenu"
     (tmp_path / "publie.json").write_text(json.dumps(publie), encoding="utf-8")
     assert (
         cd.main(["--sortie", str(tmp_path / "s2"), "--publie", str(tmp_path / "publie.json")]) == 1

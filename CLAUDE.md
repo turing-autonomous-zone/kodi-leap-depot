@@ -21,4 +21,4 @@ Publié par GitHub Pages à la fusion sur `main`. Mode d'emploi : `README.md`.
   les revérifier avec `essai/` quand Kodi change de version.
 - Aucun zip tiers dans le dépôt. Rien ne s'installe sur un boîtier depuis un agent (l'essai sur boîtier revient au propriétaire ou à l'agent de terrain).
 - Vérification (= la CI) :
-  `uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check . && uv run --no-project --python 3.12 python scripts/secrets_check.py scan && uv run --no-project --python 3.12 --with pytest pytest -q`
+  `uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check . && uv run --no-project --python 3.12 python scripts/secrets_check.py scan && uv run --no-project --python 3.12 --with pytest==9.2.0 pytest -q`

@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
       - run: uv python install 3.12
-      - run: uv run --no-project --python 3.12 --with pytest pytest -q
+      - run: uv run --no-project --python 3.12 --with pytest==9.2.0 pytest -q
       - name: Construire le dépôt (refuse un recul de version ou un contenu modifié sans nouvelle version)
         run: >-
           uv run --no-project --python 3.12 python scripts/construire_depot.py

@@ -12,7 +12,9 @@ Usage :
   Absent ou introuvable
   (premier déploiement) : contrôle ignoré.
 - `--url-base` : remplace l'adresse de publication de repository.kodileap (essais locaux).
-Les zips sont reproductibles (dates et droits fixes) : le même contenu donne le même sha256.
+L'identité d'une extension est l'`empreinte` de son contenu décompressé (noms et octets triés,
+après remplacements), jamais le hash du zip : le niveau de compression dépend de la zlib de
+l'interpréteur et ne doit pas faire croire à un changement.
 Bibliothèque standard uniquement ; Windows et Linux.
 """
 
@@ -81,23 +83,44 @@ def fichiers_a_zipper(dossier: Path) -> list[Path]:
     return trouves
 
 
-def zipper(dossier: Path, destination: Path, remplacements: dict[str, str] | None = None) -> str:
-    """Zip reproductible de `dossier` (racine = nom du dossier) ; renvoie le sha256 du zip."""
+def empreinte(entrees: dict[str, bytes]) -> str:
+    """Empreinte d'un contenu : sha256 des (nom, sha256 des octets) triés par nom."""
+    resume = hashlib.sha256()
+    for nom in sorted(entrees):
+        resume.update(f"{nom}\0{hashlib.sha256(entrees[nom]).hexdigest()}\n".encode())
+    return resume.hexdigest()
+
+
+def empreinte_zip(archive: Path) -> str:
+    """Empreinte du contenu décompressé d'un zip (indépendante de la compression)."""
+    with zipfile.ZipFile(archive) as zf:
+        return empreinte({n: zf.read(n) for n in zf.namelist() if not n.endswith("/")})
+
+
+def zipper(
+    dossier: Path,
+    destination: Path,
+    remplacements: dict[str, str] | None = None,
+    niveau: int = 9,
+) -> str:
+    """Zip de `dossier` (racine = nom du dossier, dates et droits fixes) ; renvoie l'empreinte."""
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        for chemin in fichiers_a_zipper(dossier):
-            donnees = chemin.read_bytes()
-            if remplacements and chemin.name == "addon.xml":
-                texte = donnees.decode("utf-8")
-                for ancien, nouveau in remplacements.items():
-                    texte = texte.replace(ancien, nouveau)
-                donnees = texte.encode("utf-8")
-            nom = f"{dossier.name}/{chemin.relative_to(dossier).as_posix()}"
+    entrees = {}
+    for chemin in fichiers_a_zipper(dossier):
+        donnees = chemin.read_bytes()
+        if remplacements and chemin.name == "addon.xml":
+            texte = donnees.decode("utf-8")
+            for ancien, nouveau in remplacements.items():
+                texte = texte.replace(ancien, nouveau)
+            donnees = texte.encode("utf-8")
+        entrees[f"{dossier.name}/{chemin.relative_to(dossier).as_posix()}"] = donnees
+    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED, compresslevel=niveau) as zf:
+        for nom in sorted(entrees):
             info = zipfile.ZipInfo(nom, DATE_FIXE)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16
-            zf.writestr(info, donnees)
-    return hashlib.sha256(destination.read_bytes()).hexdigest()
+            zf.writestr(info, entrees[nom], compresslevel=niveau)
+    return empreinte(entrees)
 
 
 def page_index(titre: str, liens: list[tuple[str, str]]) -> str:
@@ -111,7 +134,7 @@ def page_index(titre: str, liens: list[tuple[str, str]]) -> str:
 
 
 def construire(racine: Path, sortie: Path, url_base: str | None = None) -> dict:
-    """Écrit le dépôt dans `sortie` et renvoie le manifeste {id: {version, sha256}}."""
+    """Écrit le dépôt dans `sortie` et renvoie le manifeste {id: {version, empreinte}}."""
     from kodileap import moteur  # validation de config.json avant toute publication
 
     try:
@@ -128,8 +151,8 @@ def construire(racine: Path, sortie: Path, url_base: str | None = None) -> dict:
             for ancien, nouveau in remplacements.items():
                 corps = corps.replace(ancien, nouveau)
         nom_zip = f"{ident}-{version}.zip"
-        sha = zipper(dossier, sortie / ident / nom_zip, remplacements)
-        manifeste[ident] = {"version": version, "sha256": sha}
+        signature = zipper(dossier, sortie / ident / nom_zip, remplacements)
+        manifeste[ident] = {"version": version, "empreinte": signature}
         morceaux.append(corps)
         (sortie / ident / "index.html").write_text(
             page_index(ident, [(nom_zip, nom_zip)]), encoding="utf-8"
@@ -165,7 +188,7 @@ def comparer_au_publie(nouveau: dict, publie: dict) -> list[str]:
             erreurs.append(
                 f"{identifiant} : version {courant['version']} < publiée {ancien['version']}"
             )
-        elif n == a and courant["sha256"] != ancien["sha256"]:
+        elif n == a and courant["empreinte"] != ancien["empreinte"]:
             erreurs.append(
                 f"{identifiant} : contenu modifié sans changer de version ({courant['version']}) : "
                 "incrémente la version dans addon.xml, sinon Kodi ne la mettra jamais à jour"
@@ -212,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     if erreurs:
         return 1
     for identifiant, infos in manifeste.items():
-        print(f"{identifiant} {infos['version']} sha256 {infos['sha256'][:12]}")
+        print(f"{identifiant} {infos['version']} empreinte {infos['empreinte'][:12]}")
     print(f"dépôt construit dans {args.sortie}")
     return 0
 

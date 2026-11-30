@@ -28,7 +28,7 @@ jobs:
       - run: uvx ruff@0.17.6 check .
       - run: uvx ruff@0.17.6 format --check .
       - run: uv run --no-project --python 3.12 python scripts/secrets_check.py scan
-      - run: uv run --no-project --python 3.12 --with pytest pytest -q
+      - run: uv run --no-project --python 3.12 --with pytest==9.2.0 pytest -q
       # Construit le dépôt à blanc et refuse une extension qui recule ou change sans changer de version
       # (contrôle contre ce qui est déjà publié ; ignoré tant que rien n'est publié).
       - run: >-

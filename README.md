@@ -11,21 +11,26 @@ donnée personnelle dans ce dépôt : les sources vidéo et les comptes (Trakt) 
 ## Installation sur un boîtier (à la télécommande, une seule fois)
 
 Intitulés de Kodi 21 en français ; en anglais : *Settings*, *System*, *Add-ons*, *Unknown sources*, *File manager*,
-*Install from zip file*, *Install from repository*.
+*Install from zip file*, *Install from repository*. **Vus au banc** (Kodi 21.2) : l'accueil, Paramètres >
+Lecteur > Langue, Services > Mise en cache, Extensions > Services, la fiche d'une extension (Dépendances, Mettre à
+jour auto) et les Extensions programme. **Tous les autres intitulés de cette section (menus des étapes 1 à 4 et 6)
+sont à vérifier sur un boîtier** : ils viennent de la documentation de Kodi, pas d'un essai.
 
-1. **Autoriser les sources inconnues** : accueil, roue dentée **Paramètres** > **Système** > **Extensions** >
+1. **Autoriser les sources inconnues** (intitulés à vérifier) : accueil, roue dentée **Paramètres** > **Système** > **Extensions** >
    **Sources inconnues** : activer, puis accepter l'avertissement. (Si **Extensions** n'apparaît pas, passer
    l'interface en niveau « Standard » ou plus : le bouton du bas à gauche des Paramètres.)
-2. **Ajouter la source web** : Paramètres > **Gestionnaire de fichiers** > **Ajouter une source** > **\<Aucun\>** >
-   saisir `https://turing-autonomous-zone.github.io/kodi-leap-depot/` > nom `kodileap` > **OK**.
-3. **Installer le dépôt depuis le zip** : Paramètres > **Extensions** > **Installer depuis un fichier zip** >
-   `kodileap` > `repository.kodileap` > `repository.kodileap-1.0.0.zip`. Kodi affiche « Dépôt Kodi Leap installé ».
-4. **Installer le service depuis le dépôt** : **Extensions** > **Installer depuis un dépôt** > **Dépôt Kodi Leap** >
+2. **Ajouter la source web** (intitulés à vérifier) : Paramètres > **Gestionnaire de fichiers** > **Ajouter une
+   source** > **\<Aucun\>** > saisir au clavier à l'écran, avec la télécommande, les 57 caractères de
+   `https://turing-autonomous-zone.github.io/kodi-leap-depot/` (c'est l'adresse la plus courte possible pour ce
+   dépôt GitHub) > nom `kodileap` > **OK**.
+3. **Installer le dépôt depuis le zip** (intitulés à vérifier) : Paramètres > **Extensions** > **Installer depuis un fichier zip** >
+   `kodileap` > `repository.kodileap` > le fichier `repository.kodileap-X.Y.Z.zip` (le seul). Kodi affiche « Dépôt Kodi Leap installé ».
+4. **Installer le service depuis le dépôt** (intitulés à vérifier, dont « Extensions de service ») : **Extensions** > **Installer depuis un dépôt** > **Dépôt Kodi Leap** >
    **Extensions de service** > **Kodi Leap** > **Installer**. Kodi propose d'installer aussi la langue française
    et Trakt (ses dépendances) : **OK**.
 5. **Attendre une quinzaine de secondes** : l'interface passe en français, l'accueil s'épure et une notification
    « Configuration 1 appliquée » apparaît. Rien d'autre à faire.
-6. **Trakt** : **Extensions** > **Mes extensions** > **Extensions programme** > **Trakt** > **Configurer** >
+6. **Trakt** (intitulés à vérifier) : **Extensions** > **Mes extensions** > **Extensions programme** > **Trakt** > **Configurer** >
    **Autoriser** : un code s'affiche, à saisir sur la page d'activation de Trakt depuis un téléphone. Aucun jeton
    n'est jamais écrit dans ce dépôt.
 7. **Sources vidéo** : à régler sur chaque boîtier. Médiathèque vide, **Films** (ou **Séries TV**) affiche un bouton
@@ -132,6 +137,12 @@ donc aucun favori ; la rangée « Applications Android » de l'entrée Extension
 - **Niveau des réglages** : la configuration ne change pas le niveau de réglages (Standard par défaut) ; le cache
   est visible en niveau Avancé.
 - **Modifier la configuration à la main sur un boîtier** : respecté tant que `version` ne change pas.
+- **Autre habillage qu'Estuary** : si l'utilisateur a choisi un autre habillage, le service **ne touche pas** aux
+  réglages d'habillage (ce sont ceux d'Estuary) et l'étape est comptée comme réussie : elle n'est pas retentée si
+  l'utilisateur revient ensuite à Estuary avant la prochaine `version` de la configuration. C'est voulu : on
+  n'impose pas un habillage.
+- **Piste audio sans langue** (`und`, vide, très courant sur des fichiers locaux mal étiquetés) : traitée comme
+  **non française**, donc les sous-titres français sont activés s'il y en a une (testé dans `test_moteur.py`).
 
 ## Pour les mainteneurs
 
@@ -139,7 +150,7 @@ donc aucun favori ; la rangée « Applications Android » de l'entrée Extension
   supérieur **et** incrémenter la `version` de `service.kodileap/addon.xml` (la construction refuse un contenu
   modifié sans nouvelle version).
 - Vérification locale (= la CI) :
-  `uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check . && uv run --no-project --python 3.12 python scripts/secrets_check.py scan && uv run --no-project --python 3.12 --with pytest pytest -q`.
+  `uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check . && uv run --no-project --python 3.12 python scripts/secrets_check.py scan && uv run --no-project --python 3.12 --with pytest==9.2.0 pytest -q`.
 - Construire le dépôt à blanc : `uv run --no-project --python 3.12 scripts/construire_depot.py --sortie site`.
 - **Publication** : l'Action `Publier` ne tourne que sur `push` vers `main` (jamais sur une PR) : tests, construction
   (`addons.xml`, `.md5`, zips reproductibles, `manifeste.json`), refus d'une extension qui recule ou change sans
@@ -159,7 +170,7 @@ réappliqué) et prend des captures 1920×1080.
 
 ```bash
 docker build -t kodi-leap-essai essai/
-essai/preparer_tiers.sh /chemin/tiers          # une fois, avec réseau : langue et Trakt, jamais commités
+essai/preparer_tiers.sh /chemin/tiers          # une fois, avec réseau : langue et Trakt (SHA figés), jamais commités
 essai/fabriquer_medias.sh /chemin/medias       # facultatif (ffmpeg) : vidéos d'essai pour les sous-titres
 mkdir /chemin/sortie && chmod 777 /chemin/sortie
 docker run --rm -v "$PWD":/depot:ro -v /chemin/tiers:/tiers:ro -v /chemin/medias:/medias:ro \

@@ -25,29 +25,56 @@ def fichiers_suivis():
     return [p for p in chemins if p.is_file() and p.suffix in TEXTES and p.name != "LICENSE"]
 
 
+LIENS_AUTORISES = {
+    # propriétaire/dépôt GitHub citable ; tout autre lien est refusé, ce qui
+    # couvre les dépôts privés de l'organisation sans avoir à les nommer ici.
+    "turing-autonomous-zone/kodi-leap-depot",
+    "trakt/script.trakt",
+    "xbmc/repo-resources",
+}
+LIEN_GITHUB = re.compile(r"(?:github\.com|raw\.githubusercontent\.com)/([\w.-]+/[\w.-]+)", re.I)
+COURRIEL = re.compile(r"[\w.+-]+@(?:[\w-]+\.)+[A-Za-z]{2,}")
 INTERDITS = {
     "adresse privée": re.compile(
         r"\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b"
     ),
     "nom de machine local": re.compile(r"\b[\w-]+\.(?:local|lan)\b"),
-    "dépôt privé de l'organisation": re.compile(
-        r"turing-autonomous-zone/(?!kodi-leap-depot\b)[\w.-]+", re.IGNORECASE
-    ),
-    "chemin personnel": re.compile(r"/home/(?!k\b)\w+|C:\\Users\\", re.IGNORECASE),
-    "compte nominatif": re.compile(r"alchaumet", re.IGNORECASE),
+    "chemin personnel": re.compile(r"/home/\w+|/Users/\w+|C:\\Users\\", re.IGNORECASE),
 }
+
+
+def texte(chemin):
+    return chemin.read_text(encoding="utf-8", errors="ignore")
+
+
+def hors_ce_test():
+    return [p for p in fichiers_suivis() if p.name != "test_hygiene.py"]
 
 
 @pytest.mark.parametrize("nom", sorted(INTERDITS))
 def test_rien_de_la_maison_dans_le_depot_public(nom):
     motif = INTERDITS[nom]
-    trouves = [
-        str(p.relative_to(RACINE))
-        for p in fichiers_suivis()
-        if p.name != "test_hygiene.py"
-        and motif.search(p.read_text(encoding="utf-8", errors="ignore"))
-    ]
+    trouves = [str(p.relative_to(RACINE)) for p in hors_ce_test() if motif.search(texte(p))]
     assert trouves == [], f"{nom} dans : {trouves}"
+
+
+def test_aucun_lien_vers_un_depot_non_autorise():
+    trouves = []
+    for p in hors_ce_test():
+        for depot in LIEN_GITHUB.findall(texte(p)):
+            if depot.removesuffix(".git") not in LIENS_AUTORISES:
+                trouves.append(f"{p.relative_to(RACINE)} : {depot}")
+    assert trouves == [], f"dépôts non autorisés : {trouves}"
+
+
+def test_aucune_adresse_electronique_hors_noreply():
+    trouves = [
+        f"{p.relative_to(RACINE)}"
+        for p in hors_ce_test()
+        for adresse in COURRIEL.findall(texte(p))
+        if "noreply" not in adresse.lower()
+    ]
+    assert trouves == [], f"adresses électroniques dans : {trouves}"
 
 
 def sources_kodi():
@@ -92,6 +119,10 @@ def test_les_workflows_sont_sobres_et_epingles():
         texte = workflow.read_text(encoding="utf-8")
         assert "self-hosted" not in texte and "RUNNER_CI" not in texte, workflow.name
         assert "pull_request_target" not in texte, workflow.name
+        assert not re.search(r"--with\s+pytest(?![=\w])", texte), (
+            f"{workflow.name} : pytest non épinglé"
+        )
+        assert not re.search(r"uvx\s+ruff(?!@\d)", texte), f"{workflow.name} : ruff non épinglé"
         for ligne in texte.splitlines():
             if ligne.strip().startswith(("- uses:", "uses:")):
                 assert re.search(r"@[0-9a-f]{40}\b", ligne), (
