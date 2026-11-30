@@ -85,6 +85,33 @@ def normaliser(identifiant):
     return identifiant.strip().lower()
 
 
+# Bornes des VALEURS autorisées : un entier hors borne (cache vidéo de plusieurs Go sur 2 Go de RAM)
+# ou un flux RSS remis en marche serait appliqué sur tous les boîtiers par une simple fusion.
+BORNES_ENTIERES = {
+    "filecache.buffermode": (0, 4),
+    "filecache.memorysize": (0, 256),  # Mo
+    "filecache.readfactor": (0, 1000),
+    "filecache.chunksize": (4096, 1048576),  # octets
+}
+TAILLE_TEXTE_MAX = 64
+
+
+def valeur_refusee(identifiant, valeur):
+    """Message si la VALEUR d'un réglage autorisé sort des bornes, sinon None."""
+    cle = normaliser(identifiant)
+    if cle in BORNES_ENTIERES:
+        bas, haut = BORNES_ENTIERES[cle]
+        if isinstance(valeur, bool) or not isinstance(valeur, int) or not bas <= valeur <= haut:
+            return "entier entre %d et %d attendu" % (bas, haut)
+    if cle == "lookandfeel.enablerssfeeds" and valeur is not False:
+        return "les flux RSS ne peuvent pas être activés"
+    if isinstance(valeur, str) and (
+        len(valeur) > TAILLE_TEXTE_MAX or any(ord(c) < 32 or ord(c) == 127 for c in valeur)
+    ):
+        return "texte court sans caractère de contrôle attendu"
+    return None
+
+
 class ConfigInvalide(ValueError):
     """config.json mal formé."""
 
@@ -257,6 +284,12 @@ def valider(config, refuser=True):
                 raise ConfigInvalide(
                     "reglages.%s : réglage non autorisé (liste d'autorisation)" % cle
                 )
+            refuses.append(cle)
+            continue
+        motif = valeur_refusee(cle, valeur)
+        if motif:
+            if refuser:
+                raise ConfigInvalide("reglages.%s : valeur refusée : %s" % (cle, motif))
             refuses.append(cle)
             continue
         identifiant = normaliser(cle)

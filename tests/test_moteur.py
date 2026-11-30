@@ -400,3 +400,31 @@ def test_charger_config_applique_les_listes_d_autorisation(tmp_path):
     with pytest.raises(ConfigInvalide, match="non autorisé"):
         moteur.charger_config(chemin)
     assert moteur.charger_config(chemin, refuser=False)["refuses"] == ["network.usehttpproxy"]
+
+
+@pytest.mark.parametrize(
+    ("identifiant", "valeur"),
+    [
+        ("filecache.memorysize", 100000),
+        ("filecache.memorysize", -1),
+        ("filecache.memorysize", True),
+        ("filecache.readfactor", 10**9),
+        ("filecache.chunksize", 1),
+        ("filecache.buffermode", 9),
+        ("lookandfeel.enablerssfeeds", True),
+        ("locale.country", "x" * 65),
+        ("locale.country", "a\nb"),
+    ],
+)
+def test_valeur_hors_bornes_refusee_puis_retiree_sur_un_boitier(identifiant, valeur):
+    config = dict(BASE, reglages={identifiant: valeur})
+    with pytest.raises(ConfigInvalide, match="valeur refusée"):
+        valider(config)
+    sortie = valider(config, refuser=False)
+    assert sortie["reglages"] == {} and sortie["refuses"] == [identifiant]
+
+
+def test_la_configuration_publiee_respecte_les_bornes():
+    racine = __import__("pathlib").Path(__file__).resolve().parent.parent
+    chemin = racine / "service.kodileap" / "resources" / "config.json"
+    assert moteur.charger_config(chemin)["refuses"] == []
