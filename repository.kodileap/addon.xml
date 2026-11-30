@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="repository.kodileap" name="Dépôt Kodi Leap" version="1.0.0" provider-name="T.A.Z.">
+<addon id="repository.kodileap" name="Dépôt Kodi Leap" version="1.1.0" provider-name="T.A.Z.">
   <requires>
     <import addon="xbmc.addon" version="12.0.0"/>
   </requires>
   <extension point="xbmc.addon.repository" name="Dépôt Kodi Leap">
-    <dir>
-      <info compressed="false">https://turing-autonomous-zone.github.io/kodi-leap-depot/addons.xml</info>
-      <checksum>https://turing-autonomous-zone.github.io/kodi-leap-depot/addons.xml.md5</checksum>
-      <datadir zip="true">https://turing-autonomous-zone.github.io/kodi-leap-depot/</datadir>
+    <!-- Un <dir> par version majeure de Kodi : Kodi compare minversion/maxversion à la version de
+         xbmc.addon (21.2.0 pour Kodi 21.2) et ignore les autres. Omega = Kodi 21. -->
+    <dir minversion="21.0.0" maxversion="21.99.99">
+      <info compressed="false">https://turing-autonomous-zone.github.io/kodi-leap-depot/omega/addons.xml</info>
+      <checksum>https://turing-autonomous-zone.github.io/kodi-leap-depot/omega/addons.xml.md5</checksum>
+      <datadir zip="true">https://turing-autonomous-zone.github.io/kodi-leap-depot/omega/</datadir>
     </dir>
   </extension>
   <extension point="xbmc.addon.metadata">
@@ -15,7 +17,7 @@
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/turing-autonomous-zone/kodi-leap-depot</source>
     <summary lang="fr_FR">Dépôt de Kodi Leap</summary>
-    <description lang="fr_FR">Met service.kodileap à jour tout seul depuis les pages publiées de ce dépôt.</description>
+    <description lang="fr_FR">Met service.kodileap à jour tout seul depuis les pages publiées de ce dépôt, un dossier par version majeure de Kodi.</description>
     <summary lang="en_GB">Kodi Leap repository</summary>
     <description lang="en_GB">Keeps service.kodileap up to date from this repository's published pages.</description>
   </extension>
