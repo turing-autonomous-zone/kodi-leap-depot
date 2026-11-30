@@ -73,12 +73,17 @@ def fichiers_a_zipper(dossier: Path) -> list[Path]:
     trouves = []
     for chemin in sorted(dossier.rglob("*")):
         relatif = chemin.relative_to(dossier)
+        if chemin.is_symlink():
+            # Un lien pourrait faire entrer dans le zip un fichier hors du dépôt (secret du runner).
+            raise ErreurConstruction(f"lien symbolique interdit dans une extension : {relatif}")
         if (
             not chemin.is_file()
             or IGNORES & set(relatif.parts)
             or chemin.suffix in (".pyc", ".pyo")
         ):
             continue
+        if any(partie.startswith(".") for partie in relatif.parts):
+            raise ErreurConstruction(f"fichier caché interdit dans une extension : {relatif}")
         trouves.append(chemin)
     return trouves
 

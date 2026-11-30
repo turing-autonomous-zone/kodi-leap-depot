@@ -222,3 +222,22 @@ def test_addon_xml_invalide_est_refuse(tmp_path):
     (dossier / "addon.xml").write_text("pas du xml", encoding="utf-8")
     with pytest.raises(cd.ErreurConstruction, match="illisible"):
         cd.lire_addon(dossier)
+
+
+def test_un_lien_symbolique_ou_un_fichier_cache_dans_une_extension_est_refuse(tmp_path):
+    dossier = tmp_path / "ext"
+    dossier.mkdir()
+    (dossier / "addon.xml").write_text("<addon/>", encoding="utf-8")
+    assert [p.name for p in cd.fichiers_a_zipper(dossier)] == ["addon.xml"]
+    cible = tmp_path / "hors.txt"
+    cible.write_text("hors de l'extension", encoding="utf-8")
+    try:
+        (dossier / "lien.txt").symlink_to(cible)
+    except OSError:
+        pytest.skip("liens symboliques indisponibles")
+    with pytest.raises(cd.ErreurConstruction, match="lien symbolique"):
+        cd.fichiers_a_zipper(dossier)
+    (dossier / "lien.txt").unlink()
+    (dossier / ".cache").write_text("x", encoding="utf-8")
+    with pytest.raises(cd.ErreurConstruction, match="caché"):
+        cd.fichiers_a_zipper(dossier)
