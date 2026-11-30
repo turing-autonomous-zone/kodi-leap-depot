@@ -116,11 +116,12 @@ def test_arret_de_kodi_pendant_le_delai_n_applique_rien(monde, monkeypatch):
 
 
 def test_pas_de_notification_si_une_etape_echoue(monde, monkeypatch):
-    m = monde(dict(CONFIG, extensions=["script.absente"]), reponses=[False, True])
+    m = monde(reponses=[False, True])
+    m.faux.addons.pop("script.trakt")  # extension autorisée mais pas (encore) installée
     m.lancer(monkeypatch)
     assert m.notifications == []
     assert json.loads((m.profil / "applique.json").read_text(encoding="utf-8"))["restant"] == [
-        "extension:script.absente"
+        "extension:script.trakt"
     ]
     assert any("à retenter" in t for t in m.textes(2))
 
@@ -234,3 +235,16 @@ def test_reglage_sensible_de_la_config_est_ignore_et_journalise(monde, monkeypat
     assert m.faux.reglages["services.webserver"] is False  # jamais posé
     assert any("services.webserver" in t for t in m.textes(2))
     assert m.notifications  # le reste de la configuration est appliqué normalement
+
+
+def test_config_invalide_n_installe_pas_l_ecouteur_des_sous_titres(monde, monkeypatch):
+    m = monde("pas du json", reponses=[True])
+    m.lancer(monkeypatch)
+    assert m.joueurs == []  # voulu : sans configuration valide, la version validée est inconnue
+
+
+def test_extension_non_autorisee_ignoree_et_journalisee(monde, monkeypatch):
+    m = monde(dict(CONFIG, extensions=["script.trakt", "script.evil"]), reponses=[False, True])
+    m.lancer(monkeypatch)
+    assert any("extension:script.evil" in t for t in m.textes(2))
+    assert m.faux.reglages["filecache.memorysize"] == 96

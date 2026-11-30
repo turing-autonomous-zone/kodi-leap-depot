@@ -116,8 +116,10 @@ propre dossier, sans toucher aux boîtiers en 21.
    corriger `config.json` et le code si des identifiants ou l'habillage ont changé ; vérifier l'écouteur des sous-titres.
 2. **Publier son dossier** : ajouter une entrée à `DOSSIERS_KODI` (`scripts/construire_depot.py`) et un `<dir>` aux
    bornes de cette version dans `repository.kodileap/addon.xml` (version du dépôt incrémentée ; la construction vérifie
-   que les deux concordent). Si le service doit différer de celui de la 21, il lui faut sa propre source : c'est une
-   petite évolution de la construction, à faire à ce moment-là. Puis ajouter la majeure à `kodi_majeures`.
+   que les deux concordent). Si le service doit différer de celui de la 21, il lui faut sa propre source : la
+   construction ne sait aujourd'hui servir qu'une source (voir « Limites connues ») et doit être changée **avant** de
+   publier le dossier. Puis ajouter la majeure à `kodi_majeures` (ce qui touche aussi les boîtiers en 21 tant que la
+   source est commune).
 3. **Mettre à jour les boîtiers** : une fois le dossier publié, installer la nouvelle version de Kodi (APK figé, SHA-256
    vérifié) boîtier par boîtier ; le dépôt à jour lit le dossier de la nouvelle version.
 
@@ -146,15 +148,35 @@ Les identifiants ci-dessous ont été **relevés dans un vrai Kodi 21.2** (`Sett
 Ces réglages se voient dans **Paramètres** > **Lecteur** > **Langue** et, pour le cache, **Paramètres** >
 **Services** > **Mise en cache** (niveau Avancé ou Expert : bouton en bas à gauche).
 
-**Liste de refus.** `config.json` ne peut pas poser n'importe quel réglage : un réglage sensible fusionné par erreur
-(ou malveillance) s'appliquerait sur tous les boîtiers. `moteur.valider` refuse les préfixes `services.` (serveur web,
-télécommande réseau, UPnP, AirPlay…), `addons.` (sources inconnues, mode de mise à jour), `network.` (proxy), `smb.`,
-`nfs.`, `masterlock.`, `general.`, `debug.`, `powermanagement.` et `input.`, plus les réglages qui désignent une
-extension à exécuter (habillage, économiseur, météo, scrapers…) ou un chemin d'écriture ; seule `locale.language`
-désigne une extension, et elle est permise. La liste vient des identifiants relevés dans Kodi 21.2
-(`tests/donnees/kodi_tous_reglages.json`) et un test vérifie qu'aucun réglage de type chemin ou extension n'y échappe.
-**À la construction du dépôt (CI), un réglage refusé fait échouer la validation.** Sur un boîtier, le service
-l'**ignore** (le reste est appliqué) et le journalise.
+### Ce que la configuration peut et ne peut pas toucher
+
+`config.json` est appliqué sur **tous** les boîtiers : une erreur, ou une modification malveillante fusionnée sur
+`main`, s'y répandrait. `moteur.valider` applique donc des **listes d'autorisation** (pas de refus : tout ce qui n'est
+pas listé est refusé, y compris un réglage ajouté plus tard par Kodi), avec la raison de chaque entrée en commentaire
+dans `moteur.py` :
+
+- **Réglages Kodi** (`reglages`) : seulement `locale.language`, `locale.country` et les formats d'affichage
+  (`use24hourclock`, `shortdateformat`, `longdateformat`, `timeformat`, `temperatureunit`, `speedunit`),
+  `locale.audiolanguage`, `locale.subtitlelanguage`, `filecache.*` (4 entiers), `myvideos.extractthumb`,
+  `myvideos.extractchapterthumbs`, `pictures.generatethumbs` et `lookandfeel.enablerssfeeds`. Rien d'autre : ni serveur
+  web ou télécommande réseau (`services.*`), ni sources inconnues (`addons.*`), ni proxy (`network.*`), ni code de
+  verrouillage, code parental, identifiants (`gamesachievements.*`), commande lancée par Kodi
+  (`pvrpowermanagement.setwakeupcmd`), chemin d'écriture ou choix d'une extension à exécuter (habillage, économiseur,
+  météo, scrapers) ; `locale.language` est la seule exception, et elle désigne une extension de langue.
+- **Extensions** (`extensions`) : `resource.language.fr_fr` et `script.trakt` (les dépendances du service).
+- **Habillage Estuary** (`accueil`) : les 12 réglages `HomeMenuNo<Nom>Button` et `home_no_categories_widget`.
+
+Les identifiants sont comparés après `strip().lower()` : **Kodi ignore la casse** d'un identifiant de réglage
+(constaté dans Kodi 21.2 : `FILECACHE.MEMORYSIZE` se lit et s'écrit comme `filecache.memorysize`), mais **pas les
+espaces** (` filecache.memorysize` est rejeté). Une variante de casse d'un réglage **autorisé** est donc normalisée
+(c'est la forme normalisée qui part vers Kodi) ; celle d'un réglage **refusé** reste refusée (`Services.WebServer`
+ne contourne rien). Deux écritures du même réglage sont refusées.
+
+**À la construction du dépôt (CI), tout élément hors liste fait échouer la validation.** Sur un boîtier, le service
+l'**ignore** (le reste est appliqué) et le journalise. Les listes sont contrôlées contre les 312 identifiants relevés
+dans Kodi 21.2 (`tests/donnees/kodi_tous_reglages.json`) : un test paramétré refuse chacun de ceux qui n'y sont pas,
+les chaînes autorisées sont gelées (toute nouvelle chaîne est relue à la main), et la configuration livrée passe.
+Pour autoriser un réglage de plus : l'ajouter à `REGLAGES_AUTORISES` avec sa raison, après relevé de son type.
 
 Extensions : `script.trakt` et `resource.language.fr_fr`, déclarées comme **dépendances** dans l'`addon.xml` du
 service : Kodi les installe avec lui, depuis son dépôt officiel, sans autre question. Rien d'autre, rien hors du dépôt
@@ -225,6 +247,18 @@ donc aucun favori ; la rangée « Applications Android » de l'entrée Extension
   n'impose pas un habillage.
 - **Piste audio sans langue** (`und`, vide, très courant sur des fichiers locaux mal étiquetés) : traitée comme
   **non française**, donc les sous-titres français sont activés s'il y en a une (testé dans `test_moteur.py`).
+- **Une seule source et un seul `config.json` pour tous les dossiers de version** : `DOSSIERS_KODI`
+  (`scripts/construire_depot.py`) publie la même extension `service.kodileap/` dans chaque dossier. Conséquences :
+  (a) un dossier `22` recevrait **le même service** que `omega/`, pas un service propre à la 22 ; (b) ajouter `22` à
+  `kodi_majeures` change aussi ce que reçoivent les boîtiers en 21 (même `config.json`, même code) ; (c) un service
+  différent pour la 22 exige de **changer la construction (une source par dossier) AVANT de publier la 22** : sinon
+  la 22 recevrait un service non validé pour elle ou il faudrait retoucher celui des boîtiers en 21.
+- **Fenêtre de transition** : un boîtier resté en `service.kodileap` 1.1.0 (sans garde-fou de version) qui passerait en
+  Kodi 22 avant de recevoir la 1.2.0 appliquerait encore la configuration. C'est l'**APK officiel figé** (voir
+  « Installer Kodi ») qui protège cette fenêtre : aucune 22 n'arrive sur un boîtier sans action manuelle.
+- **Configuration invalide** (`config.json` illisible ou mal formé) : le service n'applique rien et **n'installe pas
+  l'écouteur des sous-titres** (la version de Kodi validée n'est alors pas connue). Avant la 1.2.0, l'écouteur restait
+  actif dans ce cas. Le refus est journalisé (« configuration ignorée »).
 
 ## Pour les mainteneurs
 

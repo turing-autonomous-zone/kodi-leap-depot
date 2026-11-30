@@ -57,7 +57,7 @@ def charger(dossier):
         journal("configuration ignorée : %s" % erreur, xbmc.LOGERROR)
         return None
     for identifiant in config["refuses"]:
-        journal("réglage sensible ignoré (liste de refus) : %s" % identifiant, xbmc.LOGWARNING)
+        journal("hors liste d'autorisation, ignoré : %s" % identifiant, xbmc.LOGWARNING)
     return config
 
 

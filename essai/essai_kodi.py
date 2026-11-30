@@ -363,11 +363,21 @@ def main() -> int:
         "pas encore pris en charge" not in journal, "Kodi 21.2 : version validée, pas de refus"
     )
     verifier(
-        "n'est pas validée" not in journal and "sensible ignoré" not in journal,
-        "ni refus de version ni réglage sensible journalisé",
+        "n'est pas validée" not in journal and "hors liste d'autorisation" not in journal,
+        "ni refus de version ni élément hors liste d'autorisation journalisé",
     )
 
     etape("Vérification réglage par réglage (JSON-RPC)")
+    # Casse et espaces : Kodi ignore la casse d'un identifiant mais pas les espaces (d'où le
+    # `strip().lower()` de moteur.valider).
+    verifier(
+        reglage("FILECACHE.MEMORYSIZE") == reglage("filecache.memorysize"), "casse ignorée par Kodi"
+    )
+    verifier(
+        "error" in rpc("Settings.GetSettingValue", {"setting": " filecache.memorysize"}),
+        "espaces non ignorés par Kodi",
+    )
+
     for cle, attendu in config["reglages"].items():
         verifier(reglage(cle) == attendu, f"{cle} = {attendu!r}")
     for ext in config["extensions"]:

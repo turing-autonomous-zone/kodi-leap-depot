@@ -20,48 +20,69 @@ from pathlib import Path
 
 PRIS_EN_COMPTE = ("version", "kodi_majeures", "extensions", "reglages", "accueil")
 
-# Réglages que config.json n'a PAS le droit de poser : une erreur (ou une modification
-# malveillante) fusionnée sur main s'appliquerait sur tous les boîtiers. Identifiants relevés
-# dans Kodi 21.2 (`tests/donnees/kodi_tous_reglages.json`, contrôlés par les tests).
-#  - services., addons., network., smb., nfs. : serveur web, télécommande réseau, UPnP, AirPlay,
-#    sources inconnues, mises à jour des extensions, proxy, clients de partage de fichiers ;
-#  - masterlock. : code de verrouillage ; general. : mises à jour des extensions ;
-#  - debug. : journaux, chemin de captures ; powermanagement., input. : alimentation, périphériques.
-PREFIXES_REFUSES = (
-    "services.",
-    "addons.",
-    "network.",
-    "smb.",
-    "nfs.",
-    "masterlock.",
-    "general.",
-    "debug.",
-    "powermanagement.",
-    "input.",
-)
-#  - choix d'une extension à exécuter (habillage, économiseur, météo, scrapers, visualisation,
-#    encodeur, sous-titres) : seule `locale.language` est permise ;
-#  - réglages de type chemin (écriture dans un dossier choisi) ; flux RSS distants.
-IDENTIFIANTS_REFUSES = frozenset(
+# --- Ce que config.json a le droit de toucher : LISTES D'AUTORISATION --------------------------
+# Tout ce qui n'est pas listé ici est refusé : une erreur (ou une modification malveillante)
+# fusionnée sur main s'appliquerait sur tous les boîtiers, et une liste de refus oublie toujours
+# un réglage. Identifiants relevés dans Kodi 21.2 (`tests/donnees/kodi_tous_reglages.json`) ;
+# un test refuse chacun des 312 qui n'est pas ici. Kodi retrouve un réglage sans tenir compte de la
+# casse (constaté au banc), mais pas des espaces : on compare donc `strip().lower()`.
+
+# Réglages (JSON-RPC `Settings.SetSettingValue`), chacun avec sa raison.
+REGLAGES_AUTORISES = frozenset(
     (
-        "lookandfeel.skin",
-        "lookandfeel.soundskin",
-        "lookandfeel.rssedit",
-        "screensaver.mode",
-        "weather.addon",
-        "musiclibrary.albumsscraper",
-        "musiclibrary.artistsscraper",
-        "musicplayer.visualisation",
-        "audiocds.encoder",
-        "subtitles.tv",
-        "subtitles.movie",
-        "videolibrary.moviesetsfolder",
-        "musiclibrary.artistsfolder",
-        "audiocds.recordingpath",
-        "subtitles.custompath",
-        "pvrmenu.iconpath",
+        # Langue et région : affichage seulement. `locale.language` désigne une extension de langue
+        # (la seule extension qu'un réglage a le droit de désigner).
+        "locale.language",
+        "locale.country",
+        "locale.use24hourclock",  # format d'affichage de l'heure
+        "locale.shortdateformat",  # formats de date
+        "locale.longdateformat",
+        "locale.timeformat",
+        "locale.temperatureunit",  # unités d'affichage
+        "locale.speedunit",
+        # Langues préférées de lecture (texte : nom de langue).
+        "locale.audiolanguage",
+        "locale.subtitlelanguage",
+        # Cache vidéo (entiers) : taille de la mémoire tampon et débit de remplissage.
+        "filecache.buffermode",
+        "filecache.memorysize",
+        "filecache.readfactor",
+        "filecache.chunksize",
+        # Pas de miniatures extraites ou générées (booléens) ; pas de flux RSS (booléen).
+        "myvideos.extractthumb",
+        "myvideos.extractchapterthumbs",
+        "pictures.generatethumbs",
+        "lookandfeel.enablerssfeeds",
     )
 )
+
+# Extensions que la configuration peut vérifier et activer (dépendances de service.kodileap).
+EXTENSIONS_AUTORISEES = frozenset(("resource.language.fr_fr", "script.trakt"))
+
+# Réglages booléens de l'habillage Estuary (`Skin.SetBool` / `Skin.Reset`) : l'accueil seulement.
+# Clé en minuscules, valeur = nom d'origine dans Estuary. Aucun réglage ne désigne un script.
+SKIN_AUTORISES = {
+    nom.lower(): nom
+    for nom in (
+        "HomeMenuNoMovieButton",
+        "HomeMenuNoTVShowButton",
+        "HomeMenuNoMusicButton",
+        "HomeMenuNoMusicVideoButton",
+        "HomeMenuNoTVButton",
+        "HomeMenuNoRadioButton",
+        "HomeMenuNoGamesButton",
+        "HomeMenuNoProgramsButton",
+        "HomeMenuNoPicturesButton",
+        "HomeMenuNoVideosButton",
+        "HomeMenuNoFavButton",
+        "HomeMenuNoWeatherButton",
+        "home_no_categories_widget",
+    )
+}
+
+
+def normaliser(identifiant):
+    return identifiant.strip().lower()
 
 
 class ConfigInvalide(ValueError):
@@ -170,15 +191,32 @@ def _liste_de_textes(valeur, nom):
     return list(valeur)
 
 
+def _habillage(noms, contexte, refuser, refuses):
+    """Noms d'habillage autorisés (nom d'origine d'Estuary) ; les autres : erreur ou refus listé."""
+    sortie = []
+    for brut in noms:
+        nom = SKIN_AUTORISES.get(normaliser(brut))
+        if nom is None:
+            if refuser:
+                raise ConfigInvalide("%s.%s : réglage d'habillage non autorisé" % (contexte, brut))
+            refuses.append("habillage:" + brut)
+        elif nom not in sortie:
+            sortie.append(nom)
+    return sortie
+
+
 def reglage_refuse(identifiant):
-    return identifiant in IDENTIFIANTS_REFUSES or identifiant.startswith(PREFIXES_REFUSES)
+    """Vrai si ce réglage n'est pas dans la liste d'autorisation (casse et espaces ignorés)."""
+    return normaliser(identifiant) not in REGLAGES_AUTORISES
 
 
 def valider(config, refuser=True):
     """Contrôle la forme de la configuration et la renvoie normalisée (clés inconnues refusées).
 
-    Un réglage de la liste de refus fait échouer la validation (`refuser=True` : construction du
-    dépôt, CI) ; avec `refuser=False` (boîtier) il est retiré et listé dans `config['refuses']`.
+    Un réglage, une extension ou un réglage d'habillage hors liste d'autorisation fait échouer la
+    validation (`refuser=True` : construction du dépôt, CI) ; avec `refuser=False` (boîtier) il est
+    retiré et listé dans `config['refuses']`. Identifiants normalisés (`strip().lower()`,
+    nom d'origine pour l'habillage) : c'est ce qui part vers Kodi.
     """
     if not isinstance(config, dict):
         raise ConfigInvalide("la configuration doit être un objet JSON")
@@ -195,20 +233,36 @@ def valider(config, refuser=True):
         or not all(isinstance(m, int) and not isinstance(m, bool) and m >= 1 for m in majeures)
     ):
         raise ConfigInvalide("kodi_majeures : liste non vide d'entiers >= 1 attendue")
-    extensions = _liste_de_textes(config.get("extensions", []), "extensions")
+    refuses = []
+    extensions = []
+    for brute in _liste_de_textes(config.get("extensions", []), "extensions"):
+        ext = normaliser(brute)
+        if ext not in EXTENSIONS_AUTORISEES:
+            if refuser:
+                raise ConfigInvalide("extensions.%s : extension non autorisée" % brute)
+            refuses.append("extension:" + brute)
+        elif ext not in extensions:
+            extensions.append(ext)
     reglages = config.get("reglages", {})
     if not isinstance(reglages, dict):
         raise ConfigInvalide("reglages : objet attendu")
-    refuses = []
+    autorises = {}
     for cle, valeur in reglages.items():
         if not isinstance(cle, str) or "." not in cle:
             raise ConfigInvalide("reglages : identifiant invalide %r" % (cle,))
-        if reglage_refuse(cle):
-            if refuser:
-                raise ConfigInvalide("reglages.%s : réglage sensible refusé (liste de refus)" % cle)
-            refuses.append(cle)
         if not isinstance(valeur, (bool, int, str, list)):
             raise ConfigInvalide("reglages.%s : booléen, entier, texte ou liste attendu" % cle)
+        if reglage_refuse(cle):
+            if refuser:
+                raise ConfigInvalide(
+                    "reglages.%s : réglage non autorisé (liste d'autorisation)" % cle
+                )
+            refuses.append(cle)
+            continue
+        identifiant = normaliser(cle)
+        if identifiant in autorises:
+            raise ConfigInvalide("reglages.%s : réglage en double (casse ignorée)" % cle)
+        autorises[identifiant] = valeur
     accueil = config.get("accueil", {})
     if not isinstance(accueil, dict):
         raise ConfigInvalide("accueil : objet attendu")
@@ -220,11 +274,27 @@ def valider(config, refuser=True):
         skin = accueil.get("skin", "skin.estuary")
         if not isinstance(skin, str) or not skin:
             raise ConfigInvalide("accueil.skin : texte attendu")
-        masquer = _liste_de_textes(accueil.get("masquer", []), "accueil.masquer")
-        afficher = _liste_de_textes(accueil.get("afficher", []), "accueil.afficher")
-        options = accueil.get("options", {})
-        if not isinstance(options, dict) or not all(isinstance(v, bool) for v in options.values()):
+        masquer = _habillage(
+            _liste_de_textes(accueil.get("masquer", []), "accueil.masquer"),
+            "accueil.masquer",
+            refuser,
+            refuses,
+        )
+        afficher = _habillage(
+            _liste_de_textes(accueil.get("afficher", []), "accueil.afficher"),
+            "accueil.afficher",
+            refuser,
+            refuses,
+        )
+        options_brutes = accueil.get("options", {})
+        if not isinstance(options_brutes, dict) or not all(
+            isinstance(v, bool) for v in options_brutes.values()
+        ):
             raise ConfigInvalide("accueil.options : objet {nom: booléen} attendu")
+        options = {}
+        for brut, valeur in options_brutes.items():
+            for nom in _habillage([brut], "accueil.options", refuser, refuses):
+                options[nom] = valeur
         commun = set(masquer) & set(afficher)
         if commun:
             raise ConfigInvalide(
@@ -240,7 +310,7 @@ def valider(config, refuser=True):
         "version": version,
         "kodi_majeures": list(majeures),
         "extensions": extensions,
-        "reglages": {c: v for c, v in reglages.items() if c not in refuses},
+        "reglages": autorises,
         "accueil": sortie_accueil,
         "refuses": refuses,
     }

@@ -163,7 +163,15 @@ BASE = {"version": 1, "kodi_majeures": [21], "extensions": [], "reglages": {}, "
         ({"reglages": {"a.b": None}}, "a.b"),
         ({"accueil": {"masquer": "x"}}, "masquer"),
         ({"accueil": {"nimporte": 1}}, "inconnues"),
-        ({"accueil": {"masquer": ["X"], "afficher": ["X"]}}, "à la fois"),
+        (
+            {
+                "accueil": {
+                    "masquer": ["HomeMenuNoMusicButton"],
+                    "afficher": ["HomeMenuNoMusicButton"],
+                }
+            },
+            "à la fois",
+        ),
         ({"accueil": {"options": {"x": 1}}}, "options"),
         ({"accueil": {"skin": ""}}, "skin"),
     ],
@@ -279,7 +287,7 @@ def test_kodi_majeures_obligatoire_et_bien_forme(valeur):
         valider(sans)
 
 
-# --- Liste de refus (réglages sensibles) --------------------------------------------------------
+# --- Listes d'autorisation (ce que config.json peut toucher) -----------------------------------
 
 
 @pytest.mark.parametrize(
@@ -287,36 +295,63 @@ def test_kodi_majeures_obligatoire_et_bien_forme(valeur):
     [
         "services.webserver",
         "services.esenabled",
-        "services.esallinterfaces",
         "addons.unknownsources",
-        "addons.updatemode",
         "network.usehttpproxy",
-        "network.httpproxyserver",
         "smb.workgroup",
-        "nfs.version",
         "masterlock.lockcode",
         "general.addonupdates",
         "debug.screenshotpath",
-        "powermanagement.shutdownstate",
-        "input.enablemouse",
+        "pvrpowermanagement.setwakeupcmd",
+        "pvrparental.pin",
+        "gamesachievements.username",
+        "gamesachievements.password",
         "lookandfeel.skin",
         "screensaver.mode",
-        "weather.addon",
-        "subtitles.custompath",
-        "videolibrary.moviesetsfolder",
+        "inconnu.totalement",
     ],
 )
-def test_reglage_sensible_refuse_a_la_construction(identifiant):
+def test_reglage_non_autorise_refuse_a_la_construction(identifiant):
     config = dict(BASE, reglages={identifiant: True})
-    with pytest.raises(ConfigInvalide, match="réglage sensible refusé"):
+    with pytest.raises(ConfigInvalide, match="non autorisé"):
         valider(config)
 
 
-def test_reglage_sensible_retire_et_liste_sur_un_boitier():
-    config = dict(BASE, reglages={"filecache.memorysize": 96, "services.webserver": True})
+@pytest.mark.parametrize(
+    "variante",
+    [
+        "Services.webserver",
+        "SERVICES.WEBSERVER",
+        " services.webserver",
+        "services.webserver ",
+        "\tServices.WebServer\n",
+    ],
+)
+def test_variantes_de_casse_ou_d_espaces_d_un_reglage_refuse_restent_refusees(variante):
+    assert moteur.reglage_refuse(variante)
+    with pytest.raises(ConfigInvalide, match="non autorisé"):
+        valider(dict(BASE, reglages={variante: True}))
+
+
+@pytest.mark.parametrize(
+    "variante", ["Filecache.MemorySize", " filecache.memorysize ", "FILECACHE.MEMORYSIZE"]
+)
+def test_variante_de_casse_d_un_reglage_autorise_est_normalisee(variante):
+    # Kodi ignore la casse mais pas les espaces : on envoie toujours l'identifiant normalisé.
+    sortie = valider(dict(BASE, reglages={variante: 96}))
+    assert sortie["reglages"] == {"filecache.memorysize": 96}
+
+
+def test_deux_ecritures_du_meme_reglage_sont_refusees():
+    config = dict(BASE, reglages={"filecache.memorysize": 96, "FileCache.MemorySize": 64})
+    with pytest.raises(ConfigInvalide, match="en double"):
+        valider(config)
+
+
+def test_reglage_non_autorise_retire_et_liste_sur_un_boitier():
+    config = dict(BASE, reglages={"filecache.memorysize": 96, "Services.WebServer": True})
     sortie = valider(config, refuser=False)
     assert sortie["reglages"] == {"filecache.memorysize": 96}
-    assert sortie["refuses"] == ["services.webserver"]
+    assert sortie["refuses"] == ["Services.WebServer"]
     assert valider(dict(BASE), refuser=False)["refuses"] == []
 
 
@@ -324,14 +359,44 @@ def test_reglage_sensible_retire_et_liste_sur_un_boitier():
     "identifiant",
     ["locale.language", "locale.country", "filecache.buffermode", "myvideos.extractthumb"],
 )
-def test_reglages_ordinaires_restent_permis(identifiant):
+def test_reglages_autorises(identifiant):
     assert valider(dict(BASE, reglages={identifiant: 1}))["refuses"] == []
 
 
-def test_charger_config_applique_la_liste_de_refus(tmp_path):
+def test_extension_non_autorisee_refusee_ou_ignoree():
+    config = dict(BASE, extensions=["script.trakt", "script.evil"])
+    with pytest.raises(ConfigInvalide, match="extension non autorisée"):
+        valider(config)
+    sortie = valider(config, refuser=False)
+    assert sortie["extensions"] == ["script.trakt"]
+    assert sortie["refuses"] == ["extension:script.evil"]
+    assert valider(dict(BASE, extensions=["Script.Trakt "]))["extensions"] == ["script.trakt"]
+
+
+def test_habillage_autorise_normalise_et_le_reste_refuse():
+    accueil = {
+        "masquer": ["homemenunomusicbutton"],
+        "afficher": [" HomeMenuNoMovieButton"],
+        "options": {"HOME_NO_CATEGORIES_WIDGET": True},
+    }
+    sortie = valider(dict(BASE, accueil=accueil))
+    assert sortie["accueil"]["masquer"] == ["HomeMenuNoMusicButton"]  # nom d'origine d'Estuary
+    assert sortie["accueil"]["afficher"] == ["HomeMenuNoMovieButton"]
+    assert sortie["accueil"]["options"] == {"home_no_categories_widget": True}
+    for liste in ("masquer", "afficher"):
+        with pytest.raises(ConfigInvalide, match="habillage non autorisé"):
+            valider(dict(BASE, accueil={liste: ["autre_reglage"]}))
+    with pytest.raises(ConfigInvalide, match="habillage non autorisé"):
+        valider(dict(BASE, accueil={"options": {"touchmode": True}}))
+    sortie = valider(dict(BASE, accueil={"masquer": ["HomeMenuNoMusicButton", "x"]}), refuser=False)
+    assert sortie["accueil"]["masquer"] == ["HomeMenuNoMusicButton"]
+    assert sortie["refuses"] == ["habillage:x"]
+
+
+def test_charger_config_applique_les_listes_d_autorisation(tmp_path):
     chemin = tmp_path / "c.json"
     contenu = dict(BASE, reglages={"network.usehttpproxy": True})
     chemin.write_text(json.dumps(contenu), encoding="utf-8")
-    with pytest.raises(ConfigInvalide, match="réglage sensible"):
+    with pytest.raises(ConfigInvalide, match="non autorisé"):
         moteur.charger_config(chemin)
     assert moteur.charger_config(chemin, refuser=False)["refuses"] == ["network.usehttpproxy"]
