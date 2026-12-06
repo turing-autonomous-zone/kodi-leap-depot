@@ -21,8 +21,7 @@
     "myvideos.extractthumb": false,
     "myvideos.extractchapterthumbs": false,
     "pictures.generatethumbs": false,
-    "lookandfeel.enablerssfeeds": false,
-    "videoplayer.subtitlesmode": 1
+    "lookandfeel.enablerssfeeds": false
   },
   "accueil": {
     "skin": "skin.estuary",
