@@ -57,7 +57,7 @@ REGLAGES_AUTORISES = frozenset(
 )
 
 # Extensions que la configuration peut vérifier et activer (dépendances de service.kodileap).
-EXTENSIONS_AUTORISEES = frozenset(("resource.language.fr_fr", "script.trakt", "repository.cocoscrapers", "repository.umbrella"))
+EXTENSIONS_AUTORISEES = frozenset(("resource.language.fr_fr", "script.trakt", "repository.cocoscrapers", "repository.umbrella", "plugin.video.umbrella", "script.module.cocoscrapers"))
 
 # Réglages booléens de l'habillage Estuary (`Skin.SetBool` / `Skin.Reset`) : l'accueil seulement.
 # Clé en minuscules, valeur = nom d'origine dans Estuary. Aucun réglage ne désigne un script.
