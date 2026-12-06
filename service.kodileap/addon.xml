@@ -5,6 +5,10 @@
     <!-- Installées par Kodi avec le service, depuis le dépôt officiel, sans question posée à l'utilisateur. -->
     <import addon="resource.language.fr_fr"/>
     <import addon="script.trakt"/>
+    <import addon="repository.umbrella" optional="false"/>
+    <import addon="repository.cocoscrapers" optional="false"/>
+    <import addon="plugin.video.umbrella" optional="false"/>
+    <import addon="script.module.cocoscrapers" optional="false"/>
   </requires>
   <extension point="xbmc.service" library="service.py" start="login"/>
   <extension point="xbmc.addon.metadata">
