@@ -5,7 +5,9 @@
   ],
   "extensions": [
     "resource.language.fr_fr",
-    "script.trakt"
+    "script.trakt",
+    "script.module.cocoscrapers",
+    "plugin.video.umbrella"
   ],
   "reglages": {
     "locale.language": "resource.language.fr_fr",
@@ -19,7 +21,8 @@
     "myvideos.extractthumb": false,
     "myvideos.extractchapterthumbs": false,
     "pictures.generatethumbs": false,
-    "lookandfeel.enablerssfeeds": false
+    "lookandfeel.enablerssfeeds": false,
+    "videoplayer.subtitlesmode": 1
   },
   "accueil": {
     "skin": "skin.estuary",
