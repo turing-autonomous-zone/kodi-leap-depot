@@ -6,8 +6,8 @@
   "extensions": [
     "resource.language.fr_fr",
     "script.trakt",
-    "script.module.cocoscrapers",
-    "plugin.video.umbrella"
+    "repository.cocoscrapers",
+    "repository.umbrella"
   ],
   "reglages": {
     "locale.language": "resource.language.fr_fr",
